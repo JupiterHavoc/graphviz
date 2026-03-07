@@ -17,7 +17,9 @@ from gvtest import (  # pylint: disable=wrong-import-position
 )
 
 
-@pytest.mark.parametrize("utility", ("arena", "bitarray", "itos", "list", "tokenize"))
+@pytest.mark.parametrize(
+    "utility", ("arena", "bitarray", "itos", "list", "stack", "tokenize")
+)
 def test_utility(utility: str, tmp_path: Path):
     """run the given utility’s unit tests"""
 
@@ -90,6 +92,54 @@ def test_list_type_safetyutility(bad_test: int):
 
     # locate the unit tests
     src = Path(__file__).parent.resolve() / "../lib/util/test_list.c"
+    assert src.exists()
+
+    # locate lib directory that needs to be in the include path
+    lib = Path(__file__).parent.resolve() / "../lib"
+
+    # extra C flags this compilation needs
+    cflags = [f"-DBAD_TEST={bad_test}", "-I", lib]
+    if platform.system() != "Windows":
+        cflags += ["-std=gnu17"]
+
+    # this should fail to compile if strong type safety is preserved
+    with pytest.raises(subprocess.CalledProcessError):
+        compile_c(src, cflags=cflags)
+
+
+@pytest.mark.parametrize(
+    "bad_test",
+    (
+        1,
+        2,
+        3,
+        4,
+        pytest.param(
+            5,
+            marks=pytest.mark.skipif(
+                platform.system() == "Windows" and not is_mingw(),
+                reason="this test has not been ported to Windows",
+            ),
+        ),
+        pytest.param(
+            6,
+            marks=pytest.mark.skipif(
+                platform.system() == "Windows" and not is_mingw(),
+                reason="this test has not been ported to Windows",
+            ),
+        ),
+    ),
+)
+def test_stack_type_safetyutility(bad_test: int):
+    """
+    check the type safety of ../lib/util/stack.h’s interfaces
+
+    Args:
+        bad_test: Which type-violating test in ../lib/util/test_stack.c to compile.
+    """
+
+    # locate the unit tests
+    src = Path(__file__).parent.resolve() / "../lib/util/test_stack.c"
     assert src.exists()
 
     # locate lib directory that needs to be in the include path
