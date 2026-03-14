@@ -523,7 +523,7 @@ attr_list *load_attr_list(Agraph_t * g)
 		}
 	    }
 	    attr_list_add(l, attr);
-
+            (void)i;
 	}
 	fclose(file);
     }
