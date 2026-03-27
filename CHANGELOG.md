@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   built and tested as part of `lib/util` for use in libcommon, pulled
   from https://github.com/tidwall/hashmap.c.git on Jan 20, 2026.
   Modified slightly to be portable to all our targets.
+- Added an exact copy of `lib/cgraph/cgraph.h` and
+  `lib/common/types.h` as `lib/common/ns_cgraph.h` and
+  `lib/common/ns_types.h` in preparation for ns.c refactoring.
 
 ## [14.1.5] – 2026-04-12
 
