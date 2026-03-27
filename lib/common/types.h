@@ -468,12 +468,12 @@ typedef enum {NATIVEFONTS,PSFONTS,SVGFONTS} fontname_kind;
 	elist save_out;
 
 	/* for network-simplex */
-	elist tree_in;
-	elist tree_out;
-	edge_t *par;
+	elist tree_in;   // Deprecated
+	elist tree_out;  // Deprecated
+	edge_t *par;     // Deprecated
 	int low;
 	int lim;
-	int priority;
+	int priority;    // Deprecated
 
 	double pad[1];
 #endif
@@ -515,11 +515,11 @@ typedef enum {NATIVEFONTS,PSFONTS,SVGFONTS} fontname_kind;
 #define ND_out(n) (((Agnodeinfo_t*)AGDATA(n))->out)
 #define ND_outline_width(n) (((Agnodeinfo_t*)AGDATA(n))->outline_width)
 #define ND_outline_height(n) (((Agnodeinfo_t*)AGDATA(n))->outline_height)
-#define ND_par(n) (((Agnodeinfo_t*)AGDATA(n))->par)
+#define ND_par(n) (((Agnodeinfo_t*)AGDATA(n))->par)            // Deprecated
 #define ND_pinned(n) (((Agnodeinfo_t*)AGDATA(n))->pinned)
 #define ND_pos(n) (((Agnodeinfo_t*)AGDATA(n))->pos)
 #define ND_prev(n) (((Agnodeinfo_t*)AGDATA(n))->prev)
-#define ND_priority(n) (((Agnodeinfo_t*)AGDATA(n))->priority)
+#define ND_priority(n) (((Agnodeinfo_t*)AGDATA(n))->priority)  // Deprecated
 #define ND_rank(n) (((Agnodeinfo_t*)AGDATA(n))->rank)
 #define ND_ranktype(n) (((Agnodeinfo_t*)AGDATA(n))->ranktype)
 #define ND_rw(n) (((Agnodeinfo_t*)AGDATA(n))->rw)
@@ -530,8 +530,8 @@ typedef enum {NATIVEFONTS,PSFONTS,SVGFONTS} fontname_kind;
 #define ND_showboxes(n) (((Agnodeinfo_t*)AGDATA(n))->showboxes)
 #define ND_state(n) (((Agnodeinfo_t*)AGDATA(n))->state)
 #define ND_clustnode(n) (((Agnodeinfo_t*)AGDATA(n))->clustnode)
-#define ND_tree_in(n) (((Agnodeinfo_t*)AGDATA(n))->tree_in)
-#define ND_tree_out(n) (((Agnodeinfo_t*)AGDATA(n))->tree_out)
+#define ND_tree_in(n) (((Agnodeinfo_t*)AGDATA(n))->tree_in)     // Deprecated
+#define ND_tree_out(n) (((Agnodeinfo_t*)AGDATA(n))->tree_out)   // Deprecated
 #define ND_weight_class(n) (((Agnodeinfo_t*)AGDATA(n))->weight_class)
 #define ND_width(n) (((Agnodeinfo_t*)AGDATA(n))->width)
 #define ND_xsize(n) (ND_lw(n)+ND_rw(n))
