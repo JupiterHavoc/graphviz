@@ -103,6 +103,12 @@ UTIL_API size_t gv_list_get_(const list_t_ list, size_t index);
     }                                                                          \
   } while (0)
 
+/// pre-test whether List destructor does anything
+///
+/// @param list List to operate on
+/// @return true if list has a non-trivial destructor and can't be skipped
+#define LIST_HAS_DTOR_(list) ((list)->dtor != NULL)
+
 /// find the slot containing the given item
 ///
 /// @param list List to search

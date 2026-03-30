@@ -243,10 +243,12 @@ static_assert(
 /// @param list List to clear
 #define LIST_CLEAR(list)                                                       \
   do {                                                                         \
-    for (size_t i_ = 0; i_ < LIST_SIZE(list); ++i_) {                          \
-      const size_t slot_ = gv_list_get_((list)->impl, i_);                     \
-      LIST_DTOR_((list), slot_);                                               \
-    }                                                                          \
+    if LIST_HAS_DTOR_ (list) {                                                 \
+      for (size_t i_ = 0; i_ < LIST_SIZE(list); ++i_) {                        \
+        const size_t slot_ = gv_list_get_((list)->impl, i_);                   \
+        LIST_DTOR_((list), slot_);                                             \
+      }                                                                        \
+    };                                                                         \
     gv_list_clear_(&(list)->impl, sizeof((list)->base[0]));                    \
   } while (0)
 
