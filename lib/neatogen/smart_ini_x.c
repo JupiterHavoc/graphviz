@@ -278,14 +278,19 @@ int IMDS_given_dim(vtx_data* graph, int n, double* given_coords,
 	assert(x!=NULL);
 	{
 		double sum1, sum2;
+		bool inf = false;
 	
 		for (sum1=sum2=0,i=1; i<n; i++) {
 			for (j=0; j<i; j++) {		
-				sum1+=1.0/(Dij[i][j])*fabs(x[i]-x[j]);
-				sum2+=1.0/(Dij[i][j]*Dij[i][j])*fabs(x[i]-x[j])*fabs(x[i]-x[j]);
+				if (fabs((Dij[i][j]*Dij[i][j])) <= DBL_EPSILON) {
+					inf = true;
+				} else {
+					sum1+=1.0/(Dij[i][j])*fabs(x[i]-x[j]);
+					sum2+=1.0/(Dij[i][j]*Dij[i][j])*fabs(x[i]-x[j])*fabs(x[i]-x[j]);
+				}
 			}
 		}
-		uniLength = isinf(sum2) ? 0 : sum1 / sum2;
+		uniLength = inf || isinf(sum2) || (fabs(sum2) <= DBL_EPSILON) ? 0 : sum1 / sum2;
 		for (i=0; i<n; i++)
 			x[i]*=uniLength;
 	}
