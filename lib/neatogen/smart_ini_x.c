@@ -277,17 +277,30 @@ int IMDS_given_dim(vtx_data* graph, int n, double* given_coords,
 	
 	assert(x!=NULL);
 	{
-		double sum1, sum2;
+		double sum1 = 0, sum2 = 0;
 	
-		for (sum1=sum2=0,i=1; i<n; i++) {
-			for (j=0; j<i; j++) {		
-				sum1+=1.0/(Dij[i][j])*fabs(x[i]-x[j]);
-				sum2+=1.0/(Dij[i][j]*Dij[i][j])*fabs(x[i]-x[j])*fabs(x[i]-x[j]);
+		for (i = 1; i < n; i++) {
+			for (j = 0; j < i; j++) {
+				if (Dij[i][j] == 0) {  // avoid div by 0
+					goto uniLength_is_zero;
+				} else {
+					double dij = (double) Dij[i][j];
+					double xij_abs = fabs(x[i] - x[j]);
+					sum1 += 1.0 / dij * xij_abs;
+					sum2 += 1.0 / (dij * dij) * (xij_abs * xij_abs);
+				}
 			}
 		}
-		uniLength = isinf(sum2) ? 0 : sum1 / sum2;
-		for (i=0; i<n; i++)
-			x[i]*=uniLength;
+		if (fabs(sum2) <= DBL_EPSILON) {
+uniLength_is_zero:
+			uniLength = 0;
+			for (i = 0; i < n; i++)
+				x[i] = 0;
+		} else {
+			uniLength = sum1 / sum2;
+			for (i = 0; i < n; i++)
+				x[i] *=  uniLength;
+		}
 	}
 
 	/* smart ini: */
@@ -302,6 +315,9 @@ int IMDS_given_dim(vtx_data* graph, int n, double* given_coords,
 		for (j=0; j<n; j++) {
 			if (j==i)
 				continue;
+			if (Dij[i][j] == 0) {
+				continue; // lap[i][j] defaults to 0.
+			}
 			degree-=lap[i][j]=-1.0f/((float)Dij[i][j]*(float)Dij[i][j]); // w_{ij}
 			
 		}
@@ -359,7 +375,7 @@ int IMDS_given_dim(vtx_data* graph, int n, double* given_coords,
 					
 				}
 			}
-			if ((b != balance[i]) && (fabs(1-b/balance[i])>1e-5)) {
+			if ((b != balance[i]) && ((fabs(balance[i]) < DBL_EPSILON) || (fabs(1-b/balance[i])>1e-5))) {
 				converged = false;
 				balance[i]=b;
 			}
