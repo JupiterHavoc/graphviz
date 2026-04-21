@@ -28,6 +28,9 @@ IMPORT extern gvplugin_library_t gvplugin_quartz_LTX_library;
 #ifdef HAVE_LIBGD
 IMPORT extern gvplugin_library_t gvplugin_gd_LTX_library;
 #endif
+#ifdef HAVE_GDK
+IMPORT extern gvplugin_library_t gvplugin_gdk_LTX_library;
+#endif
 #ifdef HAVE_PANGOCAIRO
 IMPORT extern gvplugin_library_t gvplugin_pango_LTX_library;
 IMPORT extern gvplugin_library_t gvplugin_kitty_LTX_library;
@@ -57,6 +60,9 @@ lt_symlist_t lt_preloaded_symbols[] = {
 #endif
 #ifdef HAVE_LIBGD
 	{ "gvplugin_gd_LTX_library", &gvplugin_gd_LTX_library },
+#endif
+#ifdef HAVE_GDK
+	{ "gvplugin_gdk_LTX_library", &gvplugin_gdk_LTX_library },
 #endif
 	{ "gvplugin_core_LTX_library", &gvplugin_core_LTX_library },
 	{ "gvplugin_vt_LTX_library", &gvplugin_vt_LTX_library },

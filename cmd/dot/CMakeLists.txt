@@ -94,6 +94,10 @@ if(BUILD_SHARED_LIBS)
     target_link_libraries(dot_builtins PRIVATE gvplugin_gd)
   endif()
 
+  if(GDK_FOUND AND GDK_PIXBUF_FOUND AND PANGOCAIRO_FOUND)
+    target_link_libraries(dot_builtins PRIVATE gvplugin_gdk)
+  endif()
+
   if(GTS_FOUND)
     target_include_directories(dot_builtins SYSTEM PRIVATE
       ${GTS_INCLUDE_DIRS}
@@ -160,6 +164,10 @@ else()
 
   if(GD_FOUND)
     target_link_libraries(dot PRIVATE gvplugin_gd)
+  endif()
+
+  if(GDK_FOUND AND GDK_PIXBUF_FOUND AND PANGOCAIRO_FOUND)
+    target_link_libraries(dot PRIVATE gvplugin_gdk)
   endif()
 
   if(Freetype_FOUND AND LASI_FOUND AND PANGOCAIRO_FOUND)
