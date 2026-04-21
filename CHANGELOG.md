@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased (4.1.6)]
+
+### Added
+
+- For developers, a local baseline feature is added to some tests to
+  increase the number of useful regression tests while making changes
+  that might affect output.  See DEVELOPERS.md for more details.
+
 ## [14.1.5] – 2026-04-12
 
 ### Fixed

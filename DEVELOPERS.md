@@ -226,6 +226,84 @@ $ gitlab-ci-local ubuntu-24.04-cmake-ASan-build-and-test-including-ctest |& tee 
 in the root of the checked-out repo runs build and tests in a pristine
 Ubuntu 24.04 container, saving output in file `test.out`.
 
+### Using local baselines during development
+
+Currently, many regressions tests running in CI are marked 'xfail', because
+even slight variations across systems makes it hard to have global
+"golden" baseline outputs checked in.  An attempt is made to provide a
+system-specific baseline outputs in subdirectories `linux.x86`,
+`macos`, and `nshare` (others), but even slightly different linux
+distributions generate slightly different outputs for some tests, so
+these tests are marked as "XFAIL" so that failure does not break CI.
+This makes the CI tests unuseful for seeing changes to outputs
+resulting from program changes.
+
+However, it is possible to build a local test baseline output using a
+"known good" build and installation, which can then be used as a
+baseline for these tests during local test runs.  By default, this
+directory is located in `tests/local_baseline`, but it can be
+specified by environment variable `GV_TEST_BASELINE` to make it easier
+to share across installations.  (Below, we refer to this selected
+location as the "local baseline" or "baseline directory".)
+
+Currently, this feature only affects tests/test_rtest.py, but
+may be generalized to include more tests.
+
+Running `tests/test_rtest.py --create-baseline` (with the
+appropriate "known good" installation selected in environment variables
+`PATH`, etc., just as if running tests), will cause the
+baseline directory to be created, with the actual test outputs
+stored there as a baseline.
+
+Subsequent test runs with a complete set of baseline test outputs
+in the baseline directory will use these outputs as a baseline
+when running tests in `test_rtest.py`, and require success,
+rather than XFAILing against standard baselines.
+
+
+This script can now be run as a standalone program to manage
+that local_baseline, with the following main functions:
+    --create-baseline      Create and populate the local_baseline directory
+                           using the currently visible Graphviz installation.
+    --check-baseline       Superficial check for that directory and files
+    --remove-baseline      Delete the directory
+
+The struct 'Case' describes each test case in the list 'TESTS'
+below.  The 'xfail' attribute in that struct is now an enum 'XFail',
+which helps to avoid "too many instance attributes" by combining
+'xfail' and 'strict' attributes, but also allows specifying different
+override behavior in the presence of a local baseline:
+    XFAIL.FALSE  = should always Succeed (no XFAIL)
+    XFAIL.STRICT = must always fail without a local baseline,
+             but should succeed with a local baseline
+    XFAIL.WEAK = will weakly xfail without a local baseline,
+             but should succeed with a local baseline.
+    XFAIL.MAYBE = xfail(strict=False) even with local baseline
+    XFAIL.ALWAYS = xfail(strict=True) even with local baseline
+
+Now, you can checkout and build your development version of Graphviz
+as described in DEVELOPERS.md.
+
+The process:
+    1. Checkout, build, test, and install a "known good" version of Graphviz,
+       in directory ${PREFIX}, as described in ../DEVELOPERS.md.
+    2. With this "known good" version at ${PREFIX} visible, run
+            python3 tests/test_rtest.py --create-baseline
+
+       The complete CLI command line will look like this:
+           env PATH=${PREFIX}/bin:${PATH} C_INCLUDE_PATH=${PREFIX}/include \
+             LD_LIBRARY_PATH=${PREFIX}/lib LIBRARY_PATH=${PREFIX}/lib \
+             PYTHONPATH=${PREFIX}/lib/graphviz/python3 \
+             TCLLIBPATH=${PREFIX}/lib/graphviz/tcl \
+             PKG_CONFIG_PATH=${PREFIX}/lib/pkgconfig \
+             graphviz_ROOT=${PREFIX} \
+             <program to run>
+
+    3. Other versions of Graphviz can be tested against that local_baseline
+       as long as it is either (a) in their own tests/ directory, ordering
+       (b) specified in the environment variable GV_TEST_BASELINE.
+
+
 ## Performance and profiling
 
 The runtime and memory usage of Graphviz is dependent on the user’s graph. It is
