@@ -65,6 +65,9 @@ target_link_libraries(test_common PUBLIC
   gvc++
   Catch2::Catch2
 )
+if(GDK_FOUND AND GDK_PIXBUF_FOUND AND PANGOCAIRO_FOUND)
+  target_link_libraries(test_common PUBLIC gvplugin_gdk)
+endif()
 
 # common steps for creating a test case
 macro(CREATE_TEST testname)

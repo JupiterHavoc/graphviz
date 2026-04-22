@@ -2,6 +2,7 @@ include(FindPackageHandleStandardArgs)
 find_package(PkgConfig)
 
 pkg_check_modules(PANGOCAIRO pangocairo)
+pkg_check_modules(PANGOFT2 pangoft2)
 
 if(MINGW)
   find_package(GLIB)
@@ -78,6 +79,9 @@ elseif(WIN32)
     ${PANGOWIN_RUNTIME_LIBRARY}
   )
 else()
+  if(PANGOFT2_FOUND)
+    list(APPEND PANGOCAIRO_LINK_LIBRARIES ${PANGOFT2_LINK_LIBRARIES})
+  endif()
   find_package_handle_standard_args(PANGOCAIRO DEFAULT_MSG
     PANGOCAIRO_INCLUDE_DIRS
     PANGOCAIRO_LIBRARIES

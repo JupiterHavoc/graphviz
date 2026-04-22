@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased (14.1.6)
+
+- Fix static builds with cmake on Linux with `PANGO_FC_FONT_LOCK_FACE`.
+  Explicitly link with libpangoft2, rather than relying on the transitivity of
+  linking which dynamic linking provides but static linking lacks.
+
 ## [14.1.5] – 2026-04-12
 
 ### Fixed

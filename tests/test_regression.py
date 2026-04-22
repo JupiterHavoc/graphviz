@@ -5179,7 +5179,7 @@ def test_2596():
 @pytest.mark.skipif(not is_cmake(), reason="only relevant in CMake builds")
 @pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake not available")
 @pytest.mark.skipif(
-    re.search(r"\bstatic\b", os.environ.get("CI_JOB_NAME", "")) is not None,
+    is_static_build(),
     reason="CMake support files are not installed in static builds",
 )
 def test_2598(tmp_path: Path):
@@ -5203,7 +5203,7 @@ def test_2598(tmp_path: Path):
 @pytest.mark.skipif(not is_cmake(), reason="only relevant in CMake builds")
 @pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake not available")
 @pytest.mark.skipif(
-    re.search(r"\bstatic\b", os.environ.get("CI_JOB_NAME", "")) is not None,
+    is_static_build(),
     reason="CMake support files are not installed in static builds",
 )
 def test_2598_1(tmp_path: Path):
