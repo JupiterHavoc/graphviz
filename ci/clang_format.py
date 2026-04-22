@@ -442,6 +442,8 @@ EXCLUDE = (
     "lib/topfish/rescale_layout.c",
     "lib/twopigen/circle.c",
     "lib/twopigen/circle.h",
+    "lib/util/hashmap_c/hashmap.h",
+    "lib/util/hashmap_c/hashmap.c",
     "lib/vpsc/block.cpp",
     "lib/vpsc/block.h",
     "lib/vpsc/blocks.cpp",
