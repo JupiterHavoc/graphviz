@@ -838,8 +838,7 @@ static void xfree(void *ptr) {
     }
 }
 
-static void shuffle(void *array, size_t numels, size_t elsize) {
-    char tmp[elsize];
+static void shuffle(void *array, size_t numels, size_t elsize, char *tmp) {
     char *arr = array;
     for (size_t i = 0; i < numels - 1; i++) {
         int j = i + rand() / (RAND_MAX / (numels - i) + 1);
@@ -902,7 +901,8 @@ static void all(void) {
 
     while (!(map = hashmap_new(sizeof(int), 0, seed, seed, 
                                hash_int, compare_ints_udata, NULL, NULL))) {}
-    shuffle(vals, N, sizeof(int));
+    char tmp[sizeof(int)];
+    shuffle(vals, N, sizeof(int), tmp);
     for (int i = 0; i < N; i++) {
         // // printf("== %d ==\n", vals[i]);
         assert(map->count == (size_t)i);
@@ -961,7 +961,7 @@ static void all(void) {
     }
     xfree(vals2);
 
-    shuffle(vals, N, sizeof(int));
+    shuffle(vals, N, sizeof(int), tmp);
     for (int i = 0; i < N; i++) {
         const int *v;
         v = hashmap_delete(map, &vals[i]);
@@ -1047,7 +1047,7 @@ static void all(void) {
     uint64_t bytes = 0; \
     clock_t begin = clock(); \
     for (int i = 0; i < N; i++) { \
-        (code); \
+        code; \
     } \
     clock_t end = clock(); \
     double elapsed_secs = (double)(end - begin) / CLOCKS_PER_SEC; \
@@ -1083,45 +1083,46 @@ static void benchmarks(void) {
         vals[i] = i;
     }
 
-    shuffle(vals, N, sizeof(int));
+    char tmp[sizeof(int)];
+    shuffle(vals, N, sizeof(int), tmp);
 
     struct hashmap *map;
-    shuffle(vals, N, sizeof(int));
+    shuffle(vals, N, sizeof(int), tmp);
 
     map = hashmap_new(sizeof(int), 0, seed, seed, hash_int, compare_ints_udata, 
                       NULL, NULL);
-    bench("set", N, {
+    bench("set", N, do {
         const int *v = hashmap_set(map, &vals[i]);
         assert(!v);
-    })
-    shuffle(vals, N, sizeof(int));
-    bench("get", N, {
+    } while (0))
+    shuffle(vals, N, sizeof(int), tmp);
+    bench("get", N, do {
         const int *v = hashmap_get(map, &vals[i]);
         assert(v && *v == vals[i]);
-    })
-    shuffle(vals, N, sizeof(int));
-    bench("delete", N, {
+    } while (0))
+    shuffle(vals, N, sizeof(int), tmp);
+    bench("delete", N, do {
         const int *v = hashmap_delete(map, &vals[i]);
         assert(v && *v == vals[i]);
-    })
+    } while (0))
     hashmap_free(map);
 
     map = hashmap_new(sizeof(int), N, seed, seed, hash_int, compare_ints_udata, 
                       NULL, NULL);
-    bench("set (cap)", N, {
+    bench("set (cap)", N, do {
         const int *v = hashmap_set(map, &vals[i]);
         assert(!v);
-    })
-    shuffle(vals, N, sizeof(int));
-    bench("get (cap)", N, {
+    } while (0))
+    shuffle(vals, N, sizeof(int), tmp);
+    bench("get (cap)", N, do {
         const int *v = hashmap_get(map, &vals[i]);
         assert(v && *v == vals[i]);
-    })
-    shuffle(vals, N, sizeof(int));
-    bench("delete (cap)" , N, {
+    } while (0))
+    shuffle(vals, N, sizeof(int), tmp);
+    bench("delete (cap)" , N, do {
         const int *v = hashmap_delete(map, &vals[i]);
         assert(v && *v == vals[i]);
-    })
+    } while (0))
 
     hashmap_free(map);
 

@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased (14.1.6)]
+
+### Added
+
+- Included C hash map implementation in `lib/util/hashmap_c/`,
+  built and tested as part of `lib/util` for use in libcommon, pulled
+  from https://github.com/tidwall/hashmap.c.git on Jan 20, 2026.
+  Modified slightly to be portable to all our targets.
+
 ## [14.1.5] – 2026-04-12
 
 ### Fixed
