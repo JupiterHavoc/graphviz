@@ -17,7 +17,9 @@ from gvtest import (  # pylint: disable=wrong-import-position
 )
 
 
-@pytest.mark.parametrize("utility", ("arena", "bitarray", "itos", "list", "tokenize"))
+@pytest.mark.parametrize(
+    "utility", ("arena", "bitarray", "hashmap", "itos", "list", "tokenize")
+)
 def test_utility(utility: str, tmp_path: Path):
     """run the given utility’s unit tests"""
 
@@ -33,7 +35,10 @@ def test_utility(utility: str, tmp_path: Path):
     if platform.system() != "Windows":
         cflags += ["-std=gnu17"]
 
-    _, _ = run_c(src, tmp_path, cflags=cflags)
+    stdout, stderr = run_c(src, tmp_path, cflags=cflags)
+    # let pytest decide whether to show output.
+    sys.stdout.write(stdout)
+    sys.stderr.write(stderr)
 
 
 @pytest.mark.parametrize("builtins", (False, True))

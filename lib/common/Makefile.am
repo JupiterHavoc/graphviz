@@ -20,7 +20,9 @@ pkginclude_HEADERS = arith.h geom.h color.h types.h textspan.h usershape.h
 noinst_HEADERS = boxes.h render.h utils.h \
 	geomprocs.h colorprocs.h globals.h \
 	const.h macros.h htmllex.h htmltable.h pointset.h \
-	textspan_lut.h ps_font_equiv.h
+	textspan_lut.h ps_font_equiv.h \
+	ns_cgraph.h ns_renames.h ns_types.h
+
 noinst_LTLIBRARIES = libcommon_C.la
 
 libcommon_C_la_SOURCES = arrows.c colxlate.c ellipse.c textspan.c textspan_lut.c \
@@ -28,6 +30,7 @@ libcommon_C_la_SOURCES = arrows.c colxlate.c ellipse.c textspan.c textspan_lut.c
 	pointset.c postproc.c routespl.c splines.c psusershape.c \
 	timing.c labels.c ns.c shapes.c utils.c geom.c taper.c \
 	output.c emit.c \
+	ns_intfc.c \
 	color_names
 libcommon_C_la_CPPFLAGS = $(AM_CPPFLAGS) $(EXPAT_CFLAGS)
 libcommon_C_la_LIBADD = \
