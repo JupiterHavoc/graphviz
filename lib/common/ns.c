@@ -31,6 +31,10 @@
 #include <util/prisize_t.h>
 #include <util/streq.h>
 
+#include <common/ns_types.h>
+#include <common/ns_cgraph.h>
+#include <common/ns_renames.h>
+
 static void dfs_cutval(node_t * v, edge_t * par);
 static int dfs_range_init(node_t *v);
 static int dfs_range(node_t * v, edge_t * par, int low);
@@ -822,7 +826,7 @@ static void TB_balance(network_simplex_ctx_t *ctx)
     /* find nodes that are not tight and move to less populated ranks */
     assert(Maxrank >= 0);
     int *nrank = gv_calloc((size_t)Maxrank + 1, sizeof(int));
-    if ( (s = agget(ctx->G,"TBbalance")) ) {
+    if ( (s = ctx->G->tbbalance) ) {
          if (streq(s,"min")) adj = 1;
          else if (streq(s,"max")) adj = 2;
          if (adj) for (node_t *n = GD_nlist(ctx->G); n; n = ND_next(n))
@@ -1024,19 +1028,6 @@ int rank2(graph_t * g, int balance, int maxiter, int search_size)
 		ns, ctx.N_nodes, ctx.N_edges, iter, elapsed_sec());
     }
     return 0;
-}
-
-int rank(graph_t * g, int balance, int maxiter)
-{
-    char *s;
-    int search_size;
-
-    if ((s = agget(g, "searchsize")))
-	search_size = atoi(s);
-    else
-	search_size = SEARCHSIZE;
-
-    return rank2 (g, balance, maxiter, search_size);
 }
 
 /* set cut value of f, assuming values of edges on one side were already set */
@@ -1316,7 +1307,31 @@ static int dfs_range(node_t * v, edge_t * par, int low)
 }
 
 #ifdef DEBUG
-void tchk(network_simplex_ctx_t *ctx)
+ns_Agnode_t *ns_agfstnode(ns_Agraph_t * g)
+{
+    // return the first node of the graph, or NULL.
+    size_t num_nodes = g->num_nodes;
+    if (num_nodes == 0) {
+	return NULL;
+    } else {
+	return g->ns_nlist;
+    }
+}
+
+ns_Agnode_t *ns_agnxtnode(ns_Agraph_t *g, ns_Agnode_t * n)
+{
+    // given one node in a graph, return the next node, or NULL
+    ns_Agnode_t *base = g->ns_nlist;
+    ns_Agnode_t *next_node = n + 1;
+    size_t num_nodes = g->num_nodes;
+    if (((size_t)(next_node - base)) < num_nodes) {
+        return next_node;
+    } else {
+	return NULL;
+    }
+}
+
+static void tchk(network_simplex_ctx_t *ctx)
 {
     edge_t *e;
 
@@ -1346,7 +1361,7 @@ static void dump_graph (graph_t* g)
 {
     edge_t *e;
     FILE *const fp = fopen ("ns.gv", "w");
-    fprintf (fp, "digraph \"%s\" {\n", agnameof(g));
+    fprintf (fp, "digraph \"%s\" {\n", ns_agnameof_graph(g));
     for (node_t *n = GD_nlist(g); n; n = ND_next(n)) {
 	fputs("  \"", fp);
 	dump_node(fp, n);

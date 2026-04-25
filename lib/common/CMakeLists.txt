@@ -48,6 +48,7 @@ add_library(common_obj OBJECT
   input.c
   labels.c
   ns.c
+  ns_intfc.c
   output.c
   pointset.c
   postproc.c
