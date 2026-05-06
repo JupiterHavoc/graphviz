@@ -10,8 +10,6 @@
 
 #pragma once
 
-#include "config.h"
-
 #include "render.h"
 
 void sfdp_layout (graph_t * g);

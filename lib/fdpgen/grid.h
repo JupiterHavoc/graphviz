@@ -14,8 +14,6 @@
 extern "C" {
 #endif
 
-#include "config.h"
-
 #include <common/render.h>
 #include <cdt/cdt.h>
 

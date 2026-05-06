@@ -11,7 +11,6 @@
 #pragma once
 
 #include <util/api.h>
-#include "config.h"
 
 #define MODEL_SHORTPATH      0
 #define MODEL_CIRCUIT        1

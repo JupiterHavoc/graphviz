@@ -15,8 +15,6 @@ class MdiChild;
 #include <QString>
 #include "ui_settings.h"
 
-#include "config.h"
-
 #include <gvc/gvc.h>
 
 class CFrmSettings : public QDialog

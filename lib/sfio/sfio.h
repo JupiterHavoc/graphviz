@@ -19,8 +19,6 @@ extern "C" {
 **	Written by Kiem-Phong Vo
 */
 
-#include "config.h"
-
 #include <limits.h>
 #include <stdio.h>
 #include <sys/types.h>

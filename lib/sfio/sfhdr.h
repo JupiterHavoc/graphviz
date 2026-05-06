@@ -21,7 +21,6 @@ extern "C" {
 */
 
 #include	<sfio/sfio.h>
-#include	"config.h"
 
 #include	<limits.h>
 #include	<stdlib.h>
