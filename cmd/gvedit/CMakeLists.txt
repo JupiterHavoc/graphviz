@@ -27,6 +27,7 @@ endif()
 if(WITH_GVEDIT)
   add_executable(gvedit
     csettings.cpp
+    graphcanvas.cpp
     imageviewer.cpp
     main.cpp
     mainwindow.cpp

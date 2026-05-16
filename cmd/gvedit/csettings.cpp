@@ -331,6 +331,9 @@ void CFrmSettings::doPreview(const QString &fileName) {
     gvRenderFilename(gvc, graph, "png", prevFile.toUtf8().constData());
     getActiveWindow()->loadPreview(prevFile);
   }
+
+  // Also populate the interactive canvas with the laid-out graph.
+  getActiveWindow()->loadInteractive(graph);
 }
 
 bool CFrmSettings::renderLayout() {

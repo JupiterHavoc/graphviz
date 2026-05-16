@@ -156,4 +156,20 @@ bool MdiChild::loadPreview(const QString &fileName) {
   return rv;
 }
 
+void MdiChild::loadInteractive(Agraph_t *g) {
+  if (canvasFrm == nullptr) {
+    canvasFrm = std::make_unique<GraphCanvas>();
+    canvasFrm->graphWindow = this;
+    QMdiSubWindow *s = parentFrm->mdiArea->addSubWindow(canvasFrm.get());
+    s->resize(640, 480);
+    s->move(parentFrm->mdiArea->subWindowList().count() * 5,
+            parentFrm->mdiArea->subWindowList().count() * 5);
+    canvasFrm->subWindowRef = s;
+    connect(canvasFrm.get(), &GraphCanvas::dotUpdated,
+            this, &MdiChild::setPlainText);
+  }
+  canvasFrm->loadGraph(g);
+  canvasFrm->show();
+}
+
 bool MdiChild::firstTime() { return settingsSet; }

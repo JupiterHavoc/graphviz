@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <QTextEdit>
+#include "graphcanvas.h"
 #include "imageviewer.h"
 class CMainWindow;
 
@@ -36,8 +37,10 @@ public:
     bool applyCairo;
     QString attributes;
     std::unique_ptr<ImageViewer> previewFrm;
+    std::unique_ptr<GraphCanvas> canvasFrm;
     CMainWindow* parentFrm;
     bool loadPreview(const QString &fileName);
+    void loadInteractive(Agraph_t *g);
     bool firstTime();
     bool settingsSet;
 protected:
