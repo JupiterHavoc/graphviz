@@ -85,6 +85,13 @@ if(WITH_GVEDIT)
     target_link_libraries(gvedit PRIVATE ${EXPAT_LIBRARIES})
   endif()
 
+  if(WIN32)
+    install(
+      FILES gvedit.bat
+      DESTINATION ${BINARY_INSTALL_DIR}
+    )
+  endif()
+
   install(
     TARGETS gvedit
     RUNTIME DESTINATION ${BINARY_INSTALL_DIR}
