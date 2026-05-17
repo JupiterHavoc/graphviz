@@ -48,6 +48,7 @@ protected:
 
 private slots:
     void documentWasModified();
+    void onRequestManualLayout();
 
 private:
     bool maybeSave();

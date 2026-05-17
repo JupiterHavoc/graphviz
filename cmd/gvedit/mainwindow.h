@@ -39,6 +39,7 @@ public:
   CMainWindow(const QStringList &files);
   QMdiArea *mdiArea;
   void addFile(const QString &fileName);
+  CFrmSettings *settingsDialog() const { return frmSettings; }
 private slots:
   void slotSettings();
   void slotRun(MdiChild *m = nullptr);

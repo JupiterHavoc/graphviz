@@ -10,6 +10,7 @@
 
 #include "config.h"
 
+#include "csettings.h"
 #include "mainwindow.h"
 #include "mdichild.h"
 #include <QtGlobal>
@@ -167,9 +168,27 @@ void MdiChild::loadInteractive(Agraph_t *g) {
     canvasFrm->subWindowRef = s;
     connect(canvasFrm.get(), &GraphCanvas::dotUpdated,
             this, &MdiChild::setPlainText);
+    connect(canvasFrm.get(), &GraphCanvas::requestManualLayout,
+            this, &MdiChild::onRequestManualLayout);
   }
   canvasFrm->loadGraph(g);
   canvasFrm->show();
 }
 
 bool MdiChild::firstTime() { return settingsSet; }
+
+void MdiChild::onRequestManualLayout() {
+  if (!parentFrm) return;
+  QComboBox *cb = parentFrm->settingsDialog()
+                      ->findChild<QComboBox *>(QStringLiteral("cbLayout"));
+  if (!cb || cb->currentText() == QStringLiteral("manual")) return;
+  const auto ret = QMessageBox::question(
+      parentFrm, tr("Preserve Node Positions"),
+      tr("You moved a node. Switch to 'manual' layout to preserve positions "
+         "when re-rendering? (uses neato with pinned positions)"),
+      QMessageBox::Yes | QMessageBox::No);
+  if (ret == QMessageBox::Yes) {
+    const int idx = cb->findText(QStringLiteral("manual"));
+    if (idx >= 0) cb->setCurrentIndex(idx);
+  }
+}

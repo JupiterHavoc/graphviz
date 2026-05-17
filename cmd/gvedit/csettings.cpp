@@ -306,11 +306,30 @@ bool CFrmSettings::createLayout() {
     return false;
   }
   Agraph_t *G = this->graph;
-  QString layout;
+  const QString layout = WIDGET(QComboBox, cbLayout)->currentText();
 
-  layout = WIDGET(QComboBox, cbLayout)->currentText();
-
-  gvLayout(gvc, G, layout.toUtf8().constData()); /* library function */
+  if (layout != QLatin1String("manual")) {
+    // Warn if any node has a pinned pos (user moved it on canvas)
+    bool hasPinned = false;
+    char posKey[] = "pos";
+    for (Agnode_t *n = agfstnode(G); n && !hasPinned; n = agnxtnode(G, n)) {
+      char *pv = agget(n, posKey);
+      if (pv && pv[0] && std::strchr(pv, '!')) hasPinned = true;
+    }
+    if (hasPinned) {
+      const auto ret = QMessageBox::warning(this,
+        tr("Position Override"),
+        tr("The '%1' layout engine will reset manually set node positions.\n"
+           "Click OK to re-render (positions reset) or Cancel to keep them.\n"
+           "Tip: switch to the 'manual' layout to preserve positions.").arg(layout),
+        QMessageBox::Ok | QMessageBox::Cancel);
+      if (ret == QMessageBox::Cancel) { agclose(graph); graph = nullptr; return false; }
+    }
+    gvLayout(gvc, G, layout.toUtf8().constData());
+  } else {
+    // "manual" layout: use neato with pinned positions (pos="x,y!" on all nodes)
+    gvLayout(gvc, G, "neato");
+  }
   return true;
 }
 

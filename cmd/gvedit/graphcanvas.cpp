@@ -12,7 +12,10 @@
 #include "mainwindow.h"
 #include "mdichild.h"
 
+#include <QCheckBox>
 #include <QCloseEvent>
+#include <QColorDialog>
+#include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -22,17 +25,23 @@
 #include <QFormLayout>
 #include <QGraphicsScene>
 #include <QGraphicsView>
+#include <QHBoxLayout>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMdiSubWindow>
 #include <QPainter>
 #include <QPainterPath>
+#include <QSpinBox>
+#include <QTabWidget>
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QToolBar>
+#include <QVBoxLayout>
 #include <QtWidgets>
 
 #include <common/types.h>
@@ -69,12 +78,58 @@ static QString graphToDotString(Agraph_t *g) {
 static QPolygonF regularPolygon(int n, const QRectF &r, double startAngle = M_PI / 2.0) {
     QPolygonF poly;
     const double cx = r.center().x(), cy = r.center().y();
-    const double rx = r.width() / 2.0,  ry = r.height() / 2.0;
+    const double rx = r.width() / 2.0, ry = r.height() / 2.0;
     for (int i = 0; i < n; ++i) {
         const double a = startAngle + 2.0 * M_PI * i / n;
         poly << QPointF(cx + rx * std::cos(a), cy - ry * std::sin(a));
     }
     return poly;
+}
+
+static QColor parseColor(const QString &name) {
+    if (name.compare(QLatin1String("none"), Qt::CaseInsensitive) == 0) return Qt::transparent;
+    QColor c(name);
+    return c.isValid() ? c : QColor();
+}
+
+// Color picker widget: a colored label + "…" button, returns current color name.
+static QWidget *makeColorWidget(const QString &initial, QWidget *parent,
+                                 std::function<void(const QString &)> onChange) {
+    auto *w    = new QWidget(parent);
+    auto *hl   = new QHBoxLayout(w);
+    hl->setContentsMargins(0,0,0,0);
+    auto *swatch = new QLabel(w);
+    swatch->setFixedSize(24, 20);
+    swatch->setFrameShape(QFrame::Box);
+    auto *edit   = new QLineEdit(initial, w);
+    auto *btn    = new QPushButton(QStringLiteral("…"), w);
+    btn->setFixedWidth(28);
+    hl->addWidget(swatch);
+    hl->addWidget(edit);
+    hl->addWidget(btn);
+
+    auto refresh = [swatch, edit]() {
+        QColor c(edit->text());
+        if (c.isValid())
+            swatch->setStyleSheet(QStringLiteral("background:%1").arg(c.name()));
+        else
+            swatch->setStyleSheet(QString());
+    };
+    refresh();
+
+    QObject::connect(edit, &QLineEdit::textChanged, w, [refresh, onChange, edit](const QString &) {
+        refresh();
+        onChange(edit->text());
+    });
+    QObject::connect(btn, &QPushButton::clicked, w, [edit, onChange, w]() {
+        const QColor c = QColorDialog::getColor(QColor(edit->text()), w,
+                                                 QStringLiteral("Choose Color"));
+        if (c.isValid()) {
+            edit->setText(c.name());
+            onChange(c.name());
+        }
+    });
+    return w;
 }
 
 // ── NodeItem ──────────────────────────────────────────────────────────────────
@@ -96,211 +151,233 @@ QRectF NodeItem::boundingRect() const { return QRectF(0, 0, m_width, m_height); 
 
 void NodeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) {
     painter->setRenderHint(QPainter::Antialiasing);
-    const QColor fill = isSelected() ? QColor(0xAD, 0xD8, 0xE6)
-                                     : QColor(0xFF, 0xFF, 0xCC);
-    painter->setBrush(fill);
-    painter->setPen(QPen(Qt::black, 1.5));
 
-    const QRectF r  = boundingRect();
-    const qreal  cx = r.center().x(), cy = r.center().y();
-    const qreal  w  = r.width(),      h  = r.height();
+    // Style flags
+    const QStringList styleFlags = m_nodeStyle.split(QRegularExpression(QStringLiteral("[,\\s]+")),
+                                                      Qt::SkipEmptyParts);
+    const bool hasFilled    = styleFlags.contains(QStringLiteral("filled"),    Qt::CaseInsensitive);
+    const bool hasDashed    = styleFlags.contains(QStringLiteral("dashed"),    Qt::CaseInsensitive);
+    const bool hasDotted    = styleFlags.contains(QStringLiteral("dotted"),    Qt::CaseInsensitive);
+    const bool hasBold      = styleFlags.contains(QStringLiteral("bold"),      Qt::CaseInsensitive);
+    const bool hasRounded   = styleFlags.contains(QStringLiteral("rounded"),   Qt::CaseInsensitive);
+    const bool hasDiagonals = styleFlags.contains(QStringLiteral("diagonals"), Qt::CaseInsensitive);
+
+    // Fill
+    QColor fill = hasFilled ? parseColor(m_fillcolor) : QColor(Qt::white);
+    if (!fill.isValid()) fill = QColor(Qt::white);
+    if (isSelected()) fill = QColor(0xAD, 0xD8, 0xE6);
+    painter->setBrush(fill);
+
+    // Border
+    QColor border = parseColor(m_bordercolor);
+    if (!border.isValid()) border = Qt::black;
+    QPen pen(border, hasBold ? 3.0 : 1.5);
+    if (hasDashed)      pen.setStyle(Qt::DashLine);
+    else if (hasDotted) pen.setStyle(Qt::DotLine);
+    painter->setPen(pen);
+
+    const QRectF  r = boundingRect();
     const QString s = nodeShape().toLower();
 
-    if (s == QLatin1String("box") || s == QLatin1String("rect") ||
-        s == QLatin1String("rectangle") || s == QLatin1String("square")) {
-        painter->drawRect(r);
-
-    } else if (s == QLatin1String("circle")) {
-        const qreal d = std::min(w, h);
-        painter->drawEllipse(QRectF(cx - d/2, cy - d/2, d, d));
-
-    } else if (s == QLatin1String("doublecircle")) {
-        painter->drawEllipse(r);
-        const QRectF r2 = r.adjusted(4, 4, -4, -4);
-        painter->drawEllipse(r2);
-
-    } else if (s == QLatin1String("diamond") || s == QLatin1String("mdiamond")) {
-        QPolygonF p;
-        p << QPointF(cx, r.top()) << QPointF(r.right(), cy)
-          << QPointF(cx, r.bottom()) << QPointF(r.left(), cy);
-        painter->drawPolygon(p);
-
-    } else if (s == QLatin1String("parallelogram")) {
-        const qreal sk = w * 0.2;
-        QPolygonF p;
-        p << QPointF(r.left()+sk, r.top()) << QPointF(r.right(), r.top())
-          << QPointF(r.right()-sk, r.bottom()) << QPointF(r.left(), r.bottom());
-        painter->drawPolygon(p);
-
-    } else if (s == QLatin1String("hexagon")) {
-        painter->drawPolygon(regularPolygon(6, r));
-
-    } else if (s == QLatin1String("octagon") || s == QLatin1String("msquare")) {
-        painter->drawPolygon(regularPolygon(8, r, M_PI/8.0));
-
-    } else if (s == QLatin1String("doubleoctagon")) {
-        painter->drawPolygon(regularPolygon(8, r, M_PI/8.0));
-        painter->drawPolygon(regularPolygon(8, r.adjusted(4,4,-4,-4), M_PI/8.0));
-
-    } else if (s == QLatin1String("tripleoctagon")) {
-        painter->drawPolygon(regularPolygon(8, r, M_PI/8.0));
-        painter->drawPolygon(regularPolygon(8, r.adjusted(4,4,-4,-4), M_PI/8.0));
-        painter->drawPolygon(regularPolygon(8, r.adjusted(8,8,-8,-8), M_PI/8.0));
-
-    } else if (s == QLatin1String("triangle")) {
-        QPolygonF p;
-        p << QPointF(cx, r.top()) << QPointF(r.right(), r.bottom())
-          << QPointF(r.left(), r.bottom());
-        painter->drawPolygon(p);
-
-    } else if (s == QLatin1String("invtriangle")) {
-        QPolygonF p;
-        p << QPointF(r.left(), r.top()) << QPointF(r.right(), r.top())
-          << QPointF(cx, r.bottom());
-        painter->drawPolygon(p);
-
-    } else if (s == QLatin1String("house")) {
-        QPolygonF p;
-        p << QPointF(cx, r.top())
-          << QPointF(r.right(), r.top() + h*0.4)
-          << QPointF(r.right(), r.bottom())
-          << QPointF(r.left(), r.bottom())
-          << QPointF(r.left(), r.top() + h*0.4);
-        painter->drawPolygon(p);
-
-    } else if (s == QLatin1String("invhouse")) {
-        QPolygonF p;
-        p << QPointF(r.left(), r.top())
-          << QPointF(r.right(), r.top())
-          << QPointF(r.right(), r.bottom() - h*0.4)
-          << QPointF(cx, r.bottom())
-          << QPointF(r.left(), r.bottom() - h*0.4);
-        painter->drawPolygon(p);
-
-    } else if (s == QLatin1String("trapezium")) {
-        const qreal sk = w*0.2;
-        QPolygonF p;
-        p << QPointF(r.left()+sk, r.top()) << QPointF(r.right()-sk, r.top())
-          << QPointF(r.right(), r.bottom()) << QPointF(r.left(), r.bottom());
-        painter->drawPolygon(p);
-
-    } else if (s == QLatin1String("invtrapezium")) {
-        const qreal sk = w*0.2;
-        QPolygonF p;
-        p << QPointF(r.left(), r.top()) << QPointF(r.right(), r.top())
-          << QPointF(r.right()-sk, r.bottom()) << QPointF(r.left()+sk, r.bottom());
-        painter->drawPolygon(p);
-
-    } else if (s == QLatin1String("mcircle")) {
-        painter->drawEllipse(r);
-        painter->drawLine(QPointF(r.left()+w*0.2, cy), QPointF(r.right()-w*0.2, cy));
-        painter->drawLine(QPointF(cx, r.top()+h*0.2), QPointF(cx, r.bottom()-h*0.2));
-
-    } else if (s == QLatin1String("star")) {
-        QPolygonF p;
-        for (int i = 0; i < 10; ++i) {
-            const double a  = M_PI/2.0 + M_PI * i / 5.0;
-            const double rr = (i % 2 == 0) ? 1.0 : 0.4;
-            p << QPointF(cx + (w/2)*rr*std::cos(a), cy - (h/2)*rr*std::sin(a));
+    // Draw shape (same set as before, plus rounded variant)
+    auto drawShape = [&](const QRectF &rc) {
+        const qreal cx2 = rc.center().x(), cy2 = rc.center().y();
+        const qreal w2  = rc.width(),      h2  = rc.height();
+        if (s == QLatin1String("box") || s == QLatin1String("rect") ||
+            s == QLatin1String("rectangle") || s == QLatin1String("square")) {
+            if (hasRounded) painter->drawRoundedRect(rc, 8, 8);
+            else            painter->drawRect(rc);
+        } else if (s == QLatin1String("circle")) {
+            const qreal d = std::min(w2, h2);
+            painter->drawEllipse(QRectF(cx2-d/2, cy2-d/2, d, d));
+        } else if (s == QLatin1String("doublecircle")) {
+            painter->drawEllipse(rc);
+            painter->drawEllipse(rc.adjusted(4,4,-4,-4));
+        } else if (s == QLatin1String("diamond") || s == QLatin1String("mdiamond")) {
+            QPolygonF p;
+            p << QPointF(cx2, rc.top()) << QPointF(rc.right(), cy2)
+              << QPointF(cx2, rc.bottom()) << QPointF(rc.left(), cy2);
+            painter->drawPolygon(p);
+        } else if (s == QLatin1String("parallelogram")) {
+            const qreal sk = w2*0.2;
+            QPolygonF p;
+            p << QPointF(rc.left()+sk, rc.top()) << QPointF(rc.right(), rc.top())
+              << QPointF(rc.right()-sk, rc.bottom()) << QPointF(rc.left(), rc.bottom());
+            painter->drawPolygon(p);
+        } else if (s == QLatin1String("hexagon")) {
+            painter->drawPolygon(regularPolygon(6, rc));
+        } else if (s == QLatin1String("octagon") || s == QLatin1String("msquare")) {
+            painter->drawPolygon(regularPolygon(8, rc, M_PI/8.0));
+        } else if (s == QLatin1String("doubleoctagon")) {
+            painter->drawPolygon(regularPolygon(8, rc, M_PI/8.0));
+            painter->drawPolygon(regularPolygon(8, rc.adjusted(4,4,-4,-4), M_PI/8.0));
+        } else if (s == QLatin1String("tripleoctagon")) {
+            painter->drawPolygon(regularPolygon(8, rc, M_PI/8.0));
+            painter->drawPolygon(regularPolygon(8, rc.adjusted(4,4,-4,-4), M_PI/8.0));
+            painter->drawPolygon(regularPolygon(8, rc.adjusted(8,8,-8,-8), M_PI/8.0));
+        } else if (s == QLatin1String("triangle")) {
+            QPolygonF p;
+            p << QPointF(cx2, rc.top()) << QPointF(rc.right(), rc.bottom())
+              << QPointF(rc.left(), rc.bottom());
+            painter->drawPolygon(p);
+        } else if (s == QLatin1String("invtriangle")) {
+            QPolygonF p;
+            p << QPointF(rc.left(), rc.top()) << QPointF(rc.right(), rc.top())
+              << QPointF(cx2, rc.bottom());
+            painter->drawPolygon(p);
+        } else if (s == QLatin1String("house")) {
+            QPolygonF p;
+            p << QPointF(cx2, rc.top()) << QPointF(rc.right(), rc.top()+h2*0.4)
+              << QPointF(rc.right(), rc.bottom()) << QPointF(rc.left(), rc.bottom())
+              << QPointF(rc.left(), rc.top()+h2*0.4);
+            painter->drawPolygon(p);
+        } else if (s == QLatin1String("invhouse")) {
+            QPolygonF p;
+            p << QPointF(rc.left(), rc.top()) << QPointF(rc.right(), rc.top())
+              << QPointF(rc.right(), rc.bottom()-h2*0.4)
+              << QPointF(cx2, rc.bottom())
+              << QPointF(rc.left(), rc.bottom()-h2*0.4);
+            painter->drawPolygon(p);
+        } else if (s == QLatin1String("trapezium")) {
+            const qreal sk = w2*0.2;
+            QPolygonF p;
+            p << QPointF(rc.left()+sk, rc.top()) << QPointF(rc.right()-sk, rc.top())
+              << QPointF(rc.right(), rc.bottom()) << QPointF(rc.left(), rc.bottom());
+            painter->drawPolygon(p);
+        } else if (s == QLatin1String("invtrapezium")) {
+            const qreal sk = w2*0.2;
+            QPolygonF p;
+            p << QPointF(rc.left(), rc.top()) << QPointF(rc.right(), rc.top())
+              << QPointF(rc.right()-sk, rc.bottom()) << QPointF(rc.left()+sk, rc.bottom());
+            painter->drawPolygon(p);
+        } else if (s == QLatin1String("mcircle")) {
+            painter->drawEllipse(rc);
+            painter->drawLine(QPointF(rc.left()+w2*0.2, cy2), QPointF(rc.right()-w2*0.2, cy2));
+            painter->drawLine(QPointF(cx2, rc.top()+h2*0.2), QPointF(cx2, rc.bottom()-h2*0.2));
+        } else if (s == QLatin1String("star")) {
+            QPolygonF p;
+            for (int i = 0; i < 10; ++i) {
+                const double a  = M_PI/2.0 + M_PI*i/5.0;
+                const double rr = (i%2==0) ? 1.0 : 0.4;
+                p << QPointF(cx2+(w2/2)*rr*std::cos(a), cy2-(h2/2)*rr*std::sin(a));
+            }
+            painter->drawPolygon(p);
+        } else if (s == QLatin1String("cylinder")) {
+            const qreal ry2 = h2*0.15;
+            painter->drawRect(QRectF(rc.left(), rc.top()+ry2, w2, h2-2*ry2));
+            painter->drawEllipse(QRectF(rc.left(), rc.top(), w2, 2*ry2));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawEllipse(QRectF(rc.left(), rc.bottom()-2*ry2, w2, 2*ry2));
+            painter->setBrush(fill);
+        } else if (s == QLatin1String("note")) {
+            const qreal fold = std::min(w2,h2)*0.2;
+            QPainterPath pth;
+            pth.moveTo(rc.left(), rc.top());
+            pth.lineTo(rc.right()-fold, rc.top());
+            pth.lineTo(rc.right(), rc.top()+fold);
+            pth.lineTo(rc.right(), rc.bottom());
+            pth.lineTo(rc.left(), rc.bottom());
+            pth.closeSubpath();
+            painter->drawPath(pth);
+            painter->drawLine(QPointF(rc.right()-fold, rc.top()), QPointF(rc.right()-fold, rc.top()+fold));
+            painter->drawLine(QPointF(rc.right()-fold, rc.top()+fold), QPointF(rc.right(), rc.top()+fold));
+        } else if (s == QLatin1String("tab")) {
+            const qreal tw = w2*0.35, th = h2*0.2;
+            QPainterPath pth;
+            pth.moveTo(rc.left(), rc.top()+th);
+            pth.lineTo(rc.left()+tw, rc.top()+th);
+            pth.lineTo(rc.left()+tw, rc.top());
+            pth.lineTo(rc.left()+tw*1.5, rc.top());
+            pth.lineTo(rc.left()+tw*1.5, rc.top()+th);
+            pth.lineTo(rc.right(), rc.top()+th);
+            pth.lineTo(rc.right(), rc.bottom());
+            pth.lineTo(rc.left(), rc.bottom());
+            pth.closeSubpath();
+            painter->drawPath(pth);
+        } else if (s == QLatin1String("folder")) {
+            const qreal fw = w2*0.4, fh = h2*0.18;
+            QPainterPath pth;
+            pth.moveTo(rc.left(), rc.top()+fh);
+            pth.lineTo(rc.left()+fw, rc.top()+fh);
+            pth.lineTo(rc.left()+fw*1.3, rc.top());
+            pth.lineTo(rc.right(), rc.top());
+            pth.lineTo(rc.right(), rc.bottom());
+            pth.lineTo(rc.left(), rc.bottom());
+            pth.closeSubpath();
+            painter->drawPath(pth);
+            painter->drawLine(QPointF(rc.left(), rc.top()+fh), QPointF(rc.right(), rc.top()+fh));
+        } else if (s == QLatin1String("box3d")) {
+            const qreal off = std::min(w2,h2)*0.15;
+            painter->drawRect(rc);
+            QPolygonF top;
+            top << QPointF(rc.left(), rc.top()) << QPointF(rc.left()+off, rc.top()-off)
+                << QPointF(rc.right()+off, rc.top()-off) << QPointF(rc.right(), rc.top());
+            painter->drawPolygon(top);
+            QPolygonF side;
+            side << QPointF(rc.right(), rc.top()) << QPointF(rc.right()+off, rc.top()-off)
+                 << QPointF(rc.right()+off, rc.bottom()-off) << QPointF(rc.right(), rc.bottom());
+            painter->drawPolygon(side);
+        } else if (s == QLatin1String("component")) {
+            const qreal bw = w2*0.2, bh = h2*0.15, bg = h2*0.3;
+            painter->drawRect(rc);
+            painter->drawRect(QRectF(rc.left()-bw*0.5, rc.top()+bg, bw, bh));
+            painter->drawRect(QRectF(rc.left()-bw*0.5, rc.top()+bg*2, bw, bh));
+        } else if (s == QLatin1String("polygon")) {
+            painter->drawPolygon(regularPolygon(4, rc));
+        } else if (s == QLatin1String("plain") || s == QLatin1String("none")) {
+            // no border
+        } else if (s == QLatin1String("underline")) {
+            painter->setBrush(Qt::NoBrush);
+            painter->drawLine(QPointF(rc.left(), rc.bottom()), QPointF(rc.right(), rc.bottom()));
+        } else if (s == QLatin1String("ellipse") || s.isEmpty()) {
+            painter->drawEllipse(rc);
+        } else {
+            // bio shapes and all unrecognised → rectangle
+            if (hasRounded) painter->drawRoundedRect(rc, 8, 8);
+            else            painter->drawRect(rc);
         }
-        painter->drawPolygon(p);
+    };
 
-    } else if (s == QLatin1String("cylinder")) {
-        const qreal ry = h*0.15;
-        painter->drawRect(QRectF(r.left(), r.top()+ry, w, h-2*ry));
-        painter->drawEllipse(QRectF(r.left(), r.top(), w, 2*ry));
+    drawShape(r);
+
+    // Additional peripheries (extra borders inset)
+    if (m_peripheries > 1) {
+        const qreal step = 4.0;
         painter->setBrush(Qt::NoBrush);
-        painter->drawEllipse(QRectF(r.left(), r.bottom()-2*ry, w, 2*ry));
-
-    } else if (s == QLatin1String("note")) {
-        const qreal fold = std::min(w,h)*0.2;
-        QPainterPath path;
-        path.moveTo(r.left(), r.top());
-        path.lineTo(r.right()-fold, r.top());
-        path.lineTo(r.right(), r.top()+fold);
-        path.lineTo(r.right(), r.bottom());
-        path.lineTo(r.left(), r.bottom());
-        path.closeSubpath();
-        painter->drawPath(path);
-        painter->drawLine(QPointF(r.right()-fold, r.top()), QPointF(r.right()-fold, r.top()+fold));
-        painter->drawLine(QPointF(r.right()-fold, r.top()+fold), QPointF(r.right(), r.top()+fold));
-
-    } else if (s == QLatin1String("tab")) {
-        const qreal tw = w*0.35, th = h*0.2;
-        QPainterPath path;
-        path.moveTo(r.left(), r.top()+th);
-        path.lineTo(r.left()+tw, r.top()+th);
-        path.lineTo(r.left()+tw, r.top());
-        path.lineTo(r.left()+tw*1.5, r.top());
-        path.lineTo(r.left()+tw*1.5, r.top()+th);
-        path.lineTo(r.right(), r.top()+th);
-        path.lineTo(r.right(), r.bottom());
-        path.lineTo(r.left(), r.bottom());
-        path.closeSubpath();
-        painter->drawPath(path);
-
-    } else if (s == QLatin1String("folder")) {
-        const qreal fw = w*0.4, fh = h*0.18;
-        QPainterPath path;
-        path.moveTo(r.left(), r.top()+fh);
-        path.lineTo(r.left()+fw, r.top()+fh);
-        path.lineTo(r.left()+fw*1.3, r.top());
-        path.lineTo(r.right(), r.top());
-        path.lineTo(r.right(), r.bottom());
-        path.lineTo(r.left(), r.bottom());
-        path.closeSubpath();
-        painter->drawPath(path);
-        painter->drawLine(QPointF(r.left(), r.top()+fh), QPointF(r.right(), r.top()+fh));
-
-    } else if (s == QLatin1String("box3d")) {
-        const qreal off = std::min(w,h)*0.15;
-        painter->drawRect(r);
-        QPolygonF top;
-        top << QPointF(r.left(), r.top())
-            << QPointF(r.left()+off, r.top()-off)
-            << QPointF(r.right()+off, r.top()-off)
-            << QPointF(r.right(), r.top());
-        painter->drawPolygon(top);
-        QPolygonF side;
-        side << QPointF(r.right(), r.top())
-             << QPointF(r.right()+off, r.top()-off)
-             << QPointF(r.right()+off, r.bottom()-off)
-             << QPointF(r.right(), r.bottom());
-        painter->drawPolygon(side);
-
-    } else if (s == QLatin1String("component")) {
-        const qreal bw = w*0.2, bh = h*0.15, bg = h*0.3;
-        painter->drawRect(r);
-        painter->drawRect(QRectF(r.left()-bw*0.5, r.top()+bg, bw, bh));
-        painter->drawRect(QRectF(r.left()-bw*0.5, r.top()+bg*2, bw, bh));
-
-    } else if (s == QLatin1String("polygon")) {
-        painter->drawPolygon(regularPolygon(4, r));
-
-    } else if (s == QLatin1String("plain") || s == QLatin1String("none")) {
-        // no border
-
-    } else if (s == QLatin1String("underline")) {
-        painter->setBrush(Qt::NoBrush);
-        painter->drawLine(QPointF(r.left(), r.bottom()), QPointF(r.right(), r.bottom()));
-
-    } else if (s == QLatin1String("ellipse") || s.isEmpty()) {
-        painter->drawEllipse(r);
-
-    } else {
-        // all bio shapes and unrecognised → rectangle
-        painter->drawRect(r);
+        for (int p = 1; p < m_peripheries; ++p)
+            drawShape(r.adjusted(p*step, p*step, -p*step, -p*step));
     }
 
-    painter->setPen(Qt::black);
+    // Diagonals decoration
+    if (hasDiagonals) {
+        painter->setPen(pen);
+        painter->drawLine(r.topLeft(), r.bottomRight());
+        painter->drawLine(r.topRight(), r.bottomLeft());
+    }
+
+    // Label
+    QColor fc = parseColor(m_fontcolor);
+    if (!fc.isValid()) fc = Qt::black;
+    painter->setPen(fc);
+
+    QFont font;
+    if (!m_fontname.isEmpty()) font.setFamily(m_fontname);
+    font.setPointSizeF(m_fontsize > 0 ? m_fontsize : 14.0);
+    painter->setFont(font);
     painter->drawText(r, Qt::AlignCenter | Qt::TextWordWrap, m_label);
 }
 
 QVariant NodeItem::itemChange(GraphicsItemChange change, const QVariant &value) {
     if (change == ItemPositionChange && m_canvas && m_canvas->snapEnabled())
         return m_canvas->snapToGrid(value.toPointF());
-    if (change == ItemPositionHasChanged)
+    if (change == ItemPositionHasChanged) {
         for (EdgeItem *e : std::as_const(m_edges)) e->updatePos();
+        if (m_canvas && !m_canvas->m_loading && !m_canvas->m_userHasMoved) {
+            m_canvas->m_userHasMoved = true;
+            GraphCanvas *c = m_canvas;
+            QTimer::singleShot(800, c, [c]() { emit c->requestManualLayout(); });
+        }
+    }
     return QGraphicsItem::itemChange(change, value);
 }
 
@@ -312,11 +389,9 @@ void NodeItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event) {
 void NodeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
     if (!m_canvas) return;
     setSelected(true);
-
     QMenu menu;
     QAction *editLabelAct = menu.addAction(QStringLiteral("Edit Label..."));
-    QAction *editShapeAct = menu.addAction(QStringLiteral("Edit Shape..."));
-    QAction *editPosAct   = menu.addAction(QStringLiteral("Edit Position..."));
+    QAction *propsAct     = menu.addAction(QStringLiteral("Properties..."));
     menu.addSeparator();
     QAction *connectAct   = menu.addAction(QStringLiteral("Connect to..."));
     menu.addSeparator();
@@ -324,25 +399,61 @@ void NodeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
 
     QAction *chosen = menu.exec(event->screenPos());
     if (!chosen) return;
-
     if (chosen == editLabelAct) {
         m_canvas->editNodeLabel(this);
-    } else if (chosen == editShapeAct) {
-        m_canvas->editNodeShape(this);
-    } else if (chosen == editPosAct) {
-        m_canvas->editNodePosition(this);
+    } else if (chosen == propsAct) {
+        m_canvas->editNodeProperties(this);
     } else if (chosen == connectAct) {
         m_canvas->startConnecting(this);
     } else if (chosen == deleteAct) {
         const QString display = m_label.isEmpty() ? m_name : m_label;
         if (QMessageBox::question(m_canvas, QStringLiteral("Delete Node"),
-                QStringLiteral("Delete node ‘%1’?").arg(display),
+                QStringLiteral("Delete node '%1'?").arg(display),
                 QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
             GraphCanvas *canvas = m_canvas;
             NodeItem    *self   = this;
             QTimer::singleShot(0, canvas, [canvas, self]() { canvas->deleteNode(self); });
         }
     }
+}
+
+// ── EdgeLabelItem ─────────────────────────────────────────────────────────────
+
+EdgeLabelItem::EdgeLabelItem(const QString &text, EdgeItem *edge,
+                              GraphCanvas *canvas, QGraphicsItem *parent)
+    : QGraphicsItem(parent), m_text(text), m_edge(edge), m_canvas(canvas)
+{
+    setFlags(ItemIsMovable | ItemSendsGeometryChanges | ItemIsSelectable);
+    setZValue(2.0);
+}
+
+void EdgeLabelItem::syncToMidpoint() {
+    if (!m_edge || !m_edge->tail() || !m_edge->head()) return;
+    const QLineF line(m_edge->tail()->mapToScene(m_edge->tail()->boundingRect().center()),
+                      m_edge->head()->mapToScene(m_edge->head()->boundingRect().center()));
+    setPos(line.center());
+}
+
+QRectF EdgeLabelItem::boundingRect() const {
+    const QFontMetricsF fm{QFont{}};
+    const QSizeF sz = fm.boundingRect(m_text).size() + QSizeF(6, 4);
+    return QRectF(-sz.width()/2, -sz.height()/2, sz.width(), sz.height());
+}
+
+void EdgeLabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) {
+    painter->setRenderHint(QPainter::Antialiasing);
+    const QRectF r = boundingRect();
+    painter->setBrush(QColor(255, 255, 255, 210));
+    painter->setPen(isSelected() ? QPen(Qt::blue, 1) : Qt::NoPen);
+    painter->drawRect(r);
+    painter->setPen(Qt::black);
+    painter->drawText(r, Qt::AlignCenter, m_text);
+}
+
+QVariant EdgeLabelItem::itemChange(GraphicsItemChange change, const QVariant &value) {
+    if (change == ItemPositionHasChanged && m_canvas)
+        m_canvas->scheduleWriteBack();
+    return QGraphicsItem::itemChange(change, value);
 }
 
 // ── EdgeItem ──────────────────────────────────────────────────────────────────
@@ -386,103 +497,71 @@ void EdgeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidge
 
     QPen pen(col, m_penwidth);
     pen.setCapStyle(Qt::FlatCap);
-    if (m_style == QLatin1String("dashed")) {
+    if (m_style == QLatin1String("dashed"))
         pen.setStyle(Qt::DashLine);
-    } else if (m_style == QLatin1String("dotted")) {
+    else if (m_style == QLatin1String("dotted"))
         pen.setStyle(Qt::DotLine);
-    } else if (m_style == QLatin1String("bold")) {
+    else if (m_style == QLatin1String("bold"))
         pen.setWidthF(m_penwidth * 2.5);
-    }
     painter->setPen(pen);
     painter->drawLine(m_line);
 
     const double angle = std::atan2(-m_line.dy(), m_line.dx());
-    const bool fwd = (m_arrowdir != QLatin1String("none") &&
-                      m_arrowdir != QLatin1String("back"));
-    const bool bwd = (m_arrowdir == QLatin1String("both") ||
-                      m_arrowdir == QLatin1String("back"));
-
+    const bool fwd = (m_arrowdir != QLatin1String("none") && m_arrowdir != QLatin1String("back"));
+    const bool bwd = (m_arrowdir == QLatin1String("both") || m_arrowdir == QLatin1String("back"));
     if (fwd) drawArrowTip(painter, m_line.p2(), angle, m_arrowhead, col);
     if (bwd) drawArrowTip(painter, m_line.p1(), angle + M_PI, m_arrowhead, col);
-
-    if (!m_label.isEmpty()) {
-        const QPointF mid = m_line.center();
-        painter->setPen(Qt::black);
-        painter->drawText(QRectF(mid.x()-40, mid.y()-12, 80, 24), Qt::AlignCenter, m_label);
-    }
 }
 
 void EdgeItem::drawArrowTip(QPainter *painter, const QPointF &tip,
                               double angle, const QString &style,
                               const QColor &col) const {
     const double aa = M_PI / 7.0;
-    const QPointF L(tip.x() - kArrowSize*std::cos(angle - aa),
-                    tip.y() + kArrowSize*std::sin(angle - aa));
-    const QPointF R(tip.x() - kArrowSize*std::cos(angle + aa),
-                    tip.y() + kArrowSize*std::sin(angle + aa));
+    const QPointF L(tip.x() - kArrowSize*std::cos(angle-aa), tip.y() + kArrowSize*std::sin(angle-aa));
+    const QPointF R(tip.x() - kArrowSize*std::cos(angle+aa), tip.y() + kArrowSize*std::sin(angle+aa));
     const QString st = style.toLower();
 
     if (st == QLatin1String("none")) {
         return;
     } else if (st == QLatin1String("dot")) {
-        const double r = kArrowSize*0.4;
-        const QPointF c(tip.x() - kArrowSize*std::cos(angle),
-                        tip.y() + kArrowSize*std::sin(angle));
-        painter->setPen(QPen(col, 1.5));
-        painter->setBrush(col);
-        painter->drawEllipse(c, r, r);
+        const double rd = kArrowSize*0.4;
+        const QPointF c(tip.x()-kArrowSize*std::cos(angle), tip.y()+kArrowSize*std::sin(angle));
+        painter->setPen(QPen(col, 1.5)); painter->setBrush(col);
+        painter->drawEllipse(c, rd, rd);
     } else if (st == QLatin1String("odot")) {
-        const double r = kArrowSize*0.4;
-        const QPointF c(tip.x() - kArrowSize*std::cos(angle),
-                        tip.y() + kArrowSize*std::sin(angle));
-        painter->setPen(QPen(col, 1.5));
-        painter->setBrush(Qt::white);
-        painter->drawEllipse(c, r, r);
+        const double rd = kArrowSize*0.4;
+        const QPointF c(tip.x()-kArrowSize*std::cos(angle), tip.y()+kArrowSize*std::sin(angle));
+        painter->setPen(QPen(col, 1.5)); painter->setBrush(Qt::white);
+        painter->drawEllipse(c, rd, rd);
     } else if (st == QLatin1String("empty") || st == QLatin1String("open")) {
-        painter->setPen(QPen(col, 1.5));
-        painter->setBrush(Qt::white);
+        painter->setPen(QPen(col, 1.5)); painter->setBrush(Qt::white);
         painter->drawPolygon(QPolygonF() << tip << L << R);
     } else if (st == QLatin1String("inv")) {
-        const QPointF base(tip.x() - 2*kArrowSize*std::cos(angle),
-                           tip.y() + 2*kArrowSize*std::sin(angle));
-        painter->setBrush(col);
-        painter->setPen(Qt::NoPen);
+        const QPointF base(tip.x()-2*kArrowSize*std::cos(angle), tip.y()+2*kArrowSize*std::sin(angle));
+        painter->setBrush(col); painter->setPen(Qt::NoPen);
         painter->drawPolygon(QPolygonF() << base << L << R);
     } else if (st == QLatin1String("diamond")) {
-        const QPointF far(tip.x() - 2*kArrowSize*std::cos(angle),
-                          tip.y() + 2*kArrowSize*std::sin(angle));
-        painter->setBrush(col);
-        painter->setPen(Qt::NoPen);
+        const QPointF far(tip.x()-2*kArrowSize*std::cos(angle), tip.y()+2*kArrowSize*std::sin(angle));
+        painter->setBrush(col); painter->setPen(Qt::NoPen);
         painter->drawPolygon(QPolygonF() << tip << L << far << R);
     } else if (st == QLatin1String("box")) {
-        const QPointF BL(L.x() - kArrowSize*std::cos(angle),
-                         L.y() + kArrowSize*std::sin(angle));
-        const QPointF BR(R.x() - kArrowSize*std::cos(angle),
-                         R.y() + kArrowSize*std::sin(angle));
-        painter->setBrush(col);
-        painter->setPen(Qt::NoPen);
+        const QPointF BL(L.x()-kArrowSize*std::cos(angle), L.y()+kArrowSize*std::sin(angle));
+        const QPointF BR(R.x()-kArrowSize*std::cos(angle), R.y()+kArrowSize*std::sin(angle));
+        painter->setBrush(col); painter->setPen(Qt::NoPen);
         painter->drawPolygon(QPolygonF() << tip << L << BL << BR << R);
-    } else if (st == QLatin1String("vee") || st == QLatin1String("curve") ||
-               st == QLatin1String("icurve")) {
-        painter->setPen(QPen(col, 1.5));
-        painter->setBrush(Qt::NoBrush);
+    } else if (st == QLatin1String("vee") || st == QLatin1String("curve") || st == QLatin1String("icurve")) {
+        painter->setPen(QPen(col, 1.5)); painter->setBrush(Qt::NoBrush);
         painter->drawPolyline(QPolygonF() << L << tip << R);
     } else if (st == QLatin1String("tee")) {
         painter->setPen(QPen(col, 2.0));
         painter->drawLine(L, R);
     } else if (st == QLatin1String("crow")) {
-        const QPointF far(tip.x() - kArrowSize*std::cos(angle),
-                          tip.y() + kArrowSize*std::sin(angle));
-        painter->setPen(QPen(col, 1.5));
-        painter->setBrush(Qt::NoBrush);
-        painter->drawLine(tip, L);
-        painter->drawLine(tip, R);
-        painter->drawLine(far, L);
-        painter->drawLine(far, R);
+        const QPointF far(tip.x()-kArrowSize*std::cos(angle), tip.y()+kArrowSize*std::sin(angle));
+        painter->setPen(QPen(col, 1.5)); painter->setBrush(Qt::NoBrush);
+        painter->drawLine(tip, L); painter->drawLine(tip, R);
+        painter->drawLine(far, L); painter->drawLine(far, R);
     } else {
-        // normal / default
-        painter->setBrush(col);
-        painter->setPen(Qt::NoPen);
+        painter->setBrush(col); painter->setPen(Qt::NoPen);
         painter->drawPolygon(QPolygonF() << tip << L << R);
     }
 }
@@ -499,11 +578,10 @@ void EdgeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
     if (chosen == propsAct) {
         m_canvas->editEdgeProperties(this);
     } else if (chosen == delAct) {
-        const QString tLabel = m_tail->label().isEmpty() ? m_tail->name() : m_tail->label();
-        const QString hLabel = m_head->label().isEmpty() ? m_head->name() : m_head->label();
+        const QString tl = m_tail->label().isEmpty() ? m_tail->name() : m_tail->label();
+        const QString hl = m_head->label().isEmpty() ? m_head->name() : m_head->label();
         if (QMessageBox::question(m_canvas, QStringLiteral("Delete Edge"),
-                QStringLiteral("Delete edge ‘%1’ → ‘%2’?")
-                    .arg(tLabel, hLabel),
+                QStringLiteral("Delete edge '%1' → '%2'?").arg(tl, hl),
                 QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
             GraphCanvas *canvas = m_canvas;
             EdgeItem    *self   = this;
@@ -536,10 +614,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event) {
 
 void CanvasView::contextMenuEvent(QContextMenuEvent *event) {
     QGraphicsItem *item = itemAt(event->pos());
-    if (item) {
-        QGraphicsView::contextMenuEvent(event);
-        return;
-    }
+    if (item) { QGraphicsView::contextMenuEvent(event); return; }
     QMenu menu;
     QAction *createAct   = menu.addAction(QStringLiteral("Create Node Here"));
     menu.addSeparator();
@@ -547,7 +622,6 @@ void CanvasView::contextMenuEvent(QContextMenuEvent *event) {
     snapAct->setCheckable(true);
     snapAct->setChecked(m_canvas->snapEnabled());
     QAction *gridSizeAct = menu.addAction(QStringLiteral("Set Grid Size..."));
-
     QAction *chosen = menu.exec(event->globalPos());
     if (!chosen) return;
     if (chosen == createAct) {
@@ -556,18 +630,15 @@ void CanvasView::contextMenuEvent(QContextMenuEvent *event) {
         m_canvas->setSnapEnabled(snapAct->isChecked());
     } else if (chosen == gridSizeAct) {
         bool ok;
-        const int sz = QInputDialog::getInt(
-            m_canvas, QStringLiteral("Set Grid Size"),
-            QStringLiteral("Grid spacing (px):"),
-            m_canvas->gridSize(), 5, 200, 5, &ok);
+        const int sz = QInputDialog::getInt(m_canvas, QStringLiteral("Set Grid Size"),
+            QStringLiteral("Grid spacing (px):"), m_canvas->gridSize(), 5, 200, 5, &ok);
         if (ok) m_canvas->setGridSize(sz);
     }
 }
 
 void CanvasView::keyPressEvent(QKeyEvent *event) {
     if (event->key() == Qt::Key_Escape && m_canvas->m_connectingFrom) {
-        m_canvas->cancelConnecting();
-        return;
+        m_canvas->cancelConnecting(); return;
     }
     QGraphicsView::keyPressEvent(event);
 }
@@ -581,8 +652,7 @@ GraphCanvas::GraphCanvas(QWidget *parent) : QMainWindow(parent) {
     m_view->setDragMode(QGraphicsView::RubberBandDrag);
     setCentralWidget(m_view);
 
-    QToolBar *tb = addToolBar(tr("Canvas"));
-    tb->addAction(tr("Sync to Editor"), this, &GraphCanvas::writeBack);
+    addToolBar(tr("Canvas"))->addAction(tr("Sync to Editor"), this, &GraphCanvas::writeBack);
 
     m_writeTimer = new QTimer(this);
     m_writeTimer->setSingleShot(true);
@@ -604,13 +674,15 @@ void GraphCanvas::showEvent(QShowEvent *event) {
 }
 
 void GraphCanvas::loadGraph(Agraph_t *g) {
+    m_loading = true;
     m_scene->clear();
     m_nodeItems.clear();
     m_edgeItems.clear();
     m_connectingFrom = nullptr;
     m_firstShow = true;
+    m_userHasMoved = false;
 
-    if (!g || !AGDATA(g)) return;
+    if (!g || !AGDATA(g)) { m_loading = false; return; }
 
     m_originalDot = graphToDotString(g);
     {
@@ -625,11 +697,16 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
     const boxf   bb    = GD_bb(g);
     m_bbLLx            = bb.LL.x;
     m_bbURy            = bb.UR.y;
-    m_scene->setSceneRect(-10.0, -10.0, (bb.UR.x - bb.LL.x) + 20.0,
-                                        (bb.UR.y - bb.LL.y) + 20.0);
+    m_scene->setSceneRect(-10.0, -10.0, (bb.UR.x - bb.LL.x)+20.0, (bb.UR.y - bb.LL.y)+20.0);
 
-    char shapeKey[] = "shape";
-    char labelKey[] = "label";
+    // --- Nodes ---
+    // Keys we handle explicitly (not put in dotAttrs)
+    static const QSet<QString> kExplicit = {
+        QStringLiteral("label"),  QStringLiteral("shape"), QStringLiteral("pos"),
+        QStringLiteral("fillcolor"), QStringLiteral("color"),  QStringLiteral("fontcolor"),
+        QStringLiteral("fontname"),  QStringLiteral("fontsize"), QStringLiteral("style"),
+        QStringLiteral("peripheries"), QStringLiteral("width"), QStringLiteral("height"),
+    };
 
     for (Agnode_t *n = agfstnode(g); n; n = agnxtnode(g, n)) {
         if (!AGDATA(n)) continue;
@@ -639,18 +716,65 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
         const double sx = coord.x - bb.LL.x - w/2.0;
         const double sy = bb.UR.y - coord.y  - h/2.0;
         const QString nodeName = QString::fromUtf8(agnameof(n));
+
+        char labelKey[] = "label";
+        char shapeKey[] = "shape";
         char *lv = agget(n, labelKey);
         const QString label = (lv && lv[0] && std::strcmp(lv, "\\N") != 0)
             ? QString::fromUtf8(lv) : nodeName;
         char *sv = agget(n, shapeKey);
-        const QString shape = (sv && sv[0])
-            ? QString::fromUtf8(sv) : QStringLiteral("ellipse");
+        const QString shape = (sv && sv[0]) ? QString::fromUtf8(sv) : QStringLiteral("ellipse");
+
         NodeItem *item = new NodeItem(nodeName, label, w, h, shape, this);
+
+        // Read visual attributes
+        auto gs = [&n](char *key, const QString &def) -> QString {
+            char *v = agget(n, key);
+            return (v && v[0]) ? QString::fromUtf8(v) : def;
+        };
+        auto gd = [&n](char *key, double def) -> double {
+            char *v = agget(n, key);
+            if (!v || !v[0]) return def;
+            bool ok; double d = QString::fromUtf8(v).toDouble(&ok);
+            return ok ? d : def;
+        };
+        auto gi = [&n](char *key, int def) -> int {
+            char *v = agget(n, key);
+            if (!v || !v[0]) return def;
+            bool ok; int i = QString::fromUtf8(v).toInt(&ok);
+            return ok ? i : def;
+        };
+
+        char fillcolorKey[]  = "fillcolor";
+        char colorKey[]      = "color";
+        char fontcolorKey[]  = "fontcolor";
+        char fontnameKey[]   = "fontname";
+        char fontsizeKey[]   = "fontsize";
+        char styleKey[]      = "style";
+        char peripheriesKey[]= "peripheries";
+
+        item->setFillcolor  (gs(fillcolorKey,   QStringLiteral("white")));
+        item->setBordercolor(gs(colorKey,        QStringLiteral("black")));
+        item->setFontcolor  (gs(fontcolorKey,    QStringLiteral("black")));
+        item->setFontname   (gs(fontnameKey,     QStringLiteral("")));
+        item->setFontsize   (gd(fontsizeKey,     14.0));
+        item->setNodeStyle  (gs(styleKey,        QStringLiteral("")));
+        item->setPeripheries(gi(peripheriesKey,  1));
+
+        // Passthrough attrs
+        for (Agsym_t *sym = agnxtattr(g, AGNODE, nullptr); sym; sym = agnxtattr(g, AGNODE, sym)) {
+            const QString key = QString::fromUtf8(sym->name);
+            if (kExplicit.contains(key)) continue;
+            char *v = agget(n, sym->name);
+            if (v && v[0]) item->setDotAttr(key, QString::fromUtf8(v));
+        }
+
         item->setPos(sx, sy);
         m_scene->addItem(item);
         m_nodeItems[nodeName] = item;
     }
 
+    // --- Edges ---
     char eLabelKey[]      = "label";
     char eColorKey[]      = "color";
     char ePenwidthKey[]   = "penwidth";
@@ -659,6 +783,7 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
     char eDirKey[]        = "dir";
     char eWeightKey[]     = "weight";
     char eConstraintKey[] = "constraint";
+    char eLpKey[]         = "lp";
 
     for (Agnode_t *n = agfstnode(g); n; n = agnxtnode(g, n)) {
         for (Agedge_t *e = agfstout(g, n); e; e = agnxtout(g, e)) {
@@ -670,11 +795,11 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
 
             EdgeItem *edge = new EdgeItem(tail, head, this);
 
-            auto gs = [&](char *key, const QString &def) -> QString {
+            auto gs = [&e](char *key, const QString &def) -> QString {
                 char *v = agget(e, key);
                 return (v && v[0]) ? QString::fromUtf8(v) : def;
             };
-            auto gd = [&](char *key, double def) -> double {
+            auto gd = [&e](char *key, double def) -> double {
                 char *v = agget(e, key);
                 if (!v || !v[0]) return def;
                 bool ok; double d = QString::fromUtf8(v).toDouble(&ok);
@@ -693,12 +818,32 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
                 edge->setConstraint(!v || !v[0] || std::strcmp(v, "false") != 0);
             }
 
+            // Edge label item
+            const QString edgeLabel = edge->edgeLabel();
+            if (!edgeLabel.isEmpty()) {
+                EdgeLabelItem *lbl = new EdgeLabelItem(edgeLabel, edge, this);
+                char *lpv = agget(e, eLpKey);
+                if (lpv && lpv[0]) {
+                    double lpx = 0, lpy = 0;
+                    if (std::sscanf(lpv, "%lf,%lf", &lpx, &lpy) == 2)
+                        lbl->setPos(lpx - m_bbLLx, m_bbURy - lpy);
+                    else
+                        lbl->syncToMidpoint();
+                } else {
+                    lbl->syncToMidpoint();
+                }
+                m_scene->addItem(lbl);
+                edge->setLabelItem(lbl);
+            }
+
             m_scene->addItem(edge);
             m_edgeItems.append(edge);
             tail->addEdge(edge);
             head->addEdge(edge);
         }
     }
+
+    m_loading = false;
 
     if (isVisible()) {
         QTimer::singleShot(0, this, [this]() {
@@ -711,8 +856,7 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
 // ── write-back ────────────────────────────────────────────────────────────────
 
 void GraphCanvas::scheduleWriteBack() { m_writeTimer->start(150); }
-
-void GraphCanvas::flushWriteBack() { m_writeTimer->stop(); writeBack(); }
+void GraphCanvas::flushWriteBack()    { m_writeTimer->stop(); writeBack(); }
 
 void GraphCanvas::writeBack() {
     if (!graphWindow) return;
@@ -728,31 +872,51 @@ void GraphCanvas::writeBack() {
     }
     if (!g) return;
 
-    // Node attribute defaults
-    char posKey[]   = "pos";   char posDef[]   = "";
-    char lblKey[]   = "label"; char lblDef[]   = "\\N";
-    char shpKey[]   = "shape"; char shpDef[]   = "ellipse";
-    agattr(g, AGNODE, posKey, posDef);
-    agattr(g, AGNODE, lblKey, lblDef);
-    agattr(g, AGNODE, shpKey, shpDef);
+    // Node attributes
+    char posKey[]         = "pos";       char posDef[]         = "";
+    char lblKey[]         = "label";     char lblDef[]         = "\\N";
+    char shpKey[]         = "shape";     char shpDef[]         = "ellipse";
+    char fillKey[]        = "fillcolor"; char fillDef[]        = "";
+    char brdKey[]         = "color";     char brdDef[]         = "";
+    char fcKey[]          = "fontcolor"; char fcDef[]          = "";
+    char fnKey[]          = "fontname";  char fnDef[]          = "";
+    char fsKey[]          = "fontsize";  char fsDef[]          = "";
+    char stKey[]          = "style";     char stDef[]          = "";
+    char periKey[]        = "peripheries"; char periDef[]      = "";
+    char widthKey[]       = "width";     char widthDef[]       = "";
+    char heightKey[]      = "height";    char heightDef[]      = "";
+    agattr(g, AGNODE, posKey,   posDef);
+    agattr(g, AGNODE, lblKey,   lblDef);
+    agattr(g, AGNODE, shpKey,   shpDef);
+    agattr(g, AGNODE, fillKey,  fillDef);
+    agattr(g, AGNODE, brdKey,   brdDef);
+    agattr(g, AGNODE, fcKey,    fcDef);
+    agattr(g, AGNODE, fnKey,    fnDef);
+    agattr(g, AGNODE, fsKey,    fsDef);
+    agattr(g, AGNODE, stKey,    stDef);
+    agattr(g, AGNODE, periKey,  periDef);
+    agattr(g, AGNODE, widthKey, widthDef);
+    agattr(g, AGNODE, heightKey,heightDef);
 
-    // Edge attribute defaults
-    char eLblKey[]  = "label";      char eLblDef[]  = "";
-    char eClrKey[]  = "color";      char eClrDef[]  = "";
-    char ePwKey[]   = "penwidth";   char ePwDef[]   = "";
-    char eStKey[]   = "style";      char eStDef[]   = "";
-    char eAhKey[]   = "arrowhead";  char eAhDef[]   = "";
-    char eDirKey[]  = "dir";        char eDirDef[]  = "";
-    char eWtKey[]   = "weight";     char eWtDef[]   = "";
-    char eCnKey[]   = "constraint"; char eCnDef[]   = "";
-    agattr(g, AGEDGE, eLblKey, eLblDef);
-    agattr(g, AGEDGE, eClrKey, eClrDef);
-    agattr(g, AGEDGE, ePwKey,  ePwDef);
-    agattr(g, AGEDGE, eStKey,  eStDef);
-    agattr(g, AGEDGE, eAhKey,  eAhDef);
-    agattr(g, AGEDGE, eDirKey, eDirDef);
-    agattr(g, AGEDGE, eWtKey,  eWtDef);
-    agattr(g, AGEDGE, eCnKey,  eCnDef);
+    // Edge attributes
+    char eLblKey[]   = "label";      char eLblDef[]   = "";
+    char eClrKey[]   = "color";      char eClrDef[]   = "";
+    char ePwKey[]    = "penwidth";   char ePwDef[]    = "";
+    char eStKey[]    = "style";      char eStDef[]    = "";
+    char eAhKey[]    = "arrowhead";  char eAhDef[]    = "";
+    char eDirKey[]   = "dir";        char eDirDef[]   = "";
+    char eWtKey[]    = "weight";     char eWtDef[]    = "";
+    char eCnKey[]    = "constraint"; char eCnDef[]    = "";
+    char eLpKey[]    = "lp";         char eLpDef[]    = "";
+    agattr(g, AGEDGE, eLblKey,  eLblDef);
+    agattr(g, AGEDGE, eClrKey,  eClrDef);
+    agattr(g, AGEDGE, ePwKey,   ePwDef);
+    agattr(g, AGEDGE, eStKey,   eStDef);
+    agattr(g, AGEDGE, eAhKey,   eAhDef);
+    agattr(g, AGEDGE, eDirKey,  eDirDef);
+    agattr(g, AGEDGE, eWtKey,   eWtDef);
+    agattr(g, AGEDGE, eCnKey,   eCnDef);
+    agattr(g, AGEDGE, eLpKey,   eLpDef);
 
     // Remove stale nodes
     {
@@ -763,23 +927,54 @@ void GraphCanvas::writeBack() {
         for (Agnode_t *n : rem) agdelnode(g, n);
     }
 
-    // Update/add nodes
+    // Update / add nodes
     for (auto it = m_nodeItems.constBegin(); it != m_nodeItems.constEnd(); ++it) {
         const NodeItem *item = it.value();
         QByteArray nb = it.key().toUtf8();
         Agnode_t *n = agnode(g, nb.data(), 1);
         if (!n) continue;
+
         const QPointF c = item->mapToScene(item->boundingRect().center());
         const double gvX = c.x() + m_bbLLx, gvY = m_bbURy - c.y();
         QByteArray pb = QStringLiteral("%1,%2!").arg(gvX,0,'f',2).arg(gvY,0,'f',2).toLatin1();
         agset(n, posKey, pb.data());
-        QByteArray lb = item->label().toUtf8();
-        agset(n, lblKey, lb.data());
-        QByteArray sb = item->nodeShape().toUtf8();
-        agset(n, shpKey, sb.data());
+
+        QByteArray lb = item->label().toUtf8();          agset(n, lblKey,  lb.data());
+        QByteArray sb = item->nodeShape().toUtf8();      agset(n, shpKey,  sb.data());
+        QByteArray fb = item->fillcolor().toUtf8();      agset(n, fillKey, fb.data());
+        QByteArray bb2= item->bordercolor().toUtf8();    agset(n, brdKey,  bb2.data());
+        QByteArray fcb= item->fontcolor().toUtf8();      agset(n, fcKey,   fcb.data());
+        if (!item->fontname().isEmpty()) {
+            QByteArray fnb = item->fontname().toUtf8(); agset(n, fnKey, fnb.data());
+        }
+        if (item->fontsize() != 14.0) {
+            QByteArray fsb = QString::number(item->fontsize(),'f',1).toLatin1(); agset(n, fsKey, fsb.data());
+        }
+        if (!item->nodeStyle().isEmpty()) {
+            QByteArray stb = item->nodeStyle().toUtf8(); agset(n, stKey, stb.data());
+        }
+        if (item->peripheries() != 1) {
+            QByteArray pb2 = QString::number(item->peripheries()).toLatin1(); agset(n, periKey, pb2.data());
+        }
+        // width/height in inches
+        QByteArray wb = QString::number(item->boundingRect().width()/72.0,'f',3).toLatin1();
+        agset(n, widthKey, wb.data());
+        QByteArray hb = QString::number(item->boundingRect().height()/72.0,'f',3).toLatin1();
+        agset(n, heightKey, hb.data());
+
+        // Passthrough attrs
+        for (auto da = item->dotAttrs().constBegin(); da != item->dotAttrs().constEnd(); ++da) {
+            QByteArray ak = da.key().toUtf8();
+            QByteArray av = da.value().toUtf8();
+            // Declare attr if not already
+            char *sym = ak.data();
+            if (!agattr(g, AGNODE, sym, const_cast<char *>("")))
+                agattr(g, AGNODE, sym, const_cast<char *>(""));
+            agset(n, sym, av.data());
+        }
     }
 
-    // Remove all edges then re-add
+    // Remove and re-add edges
     {
         QVector<Agedge_t *> rem;
         for (Agnode_t *n = agfstnode(g); n; n = agnxtnode(g, n))
@@ -787,44 +982,46 @@ void GraphCanvas::writeBack() {
                 rem.append(e);
         for (Agedge_t *e : rem) agdeledge(g, e);
     }
+
     for (EdgeItem *edge : std::as_const(m_edgeItems)) {
-        QByteArray tb2 = edge->tail()->name().toUtf8();
-        QByteArray hb2 = edge->head()->name().toUtf8();
-        Agnode_t *t = agnode(g, tb2.data(), 0);
-        Agnode_t *h = agnode(g, hb2.data(), 0);
+        QByteArray tb = edge->tail()->name().toUtf8();
+        QByteArray hb = edge->head()->name().toUtf8();
+        Agnode_t *t = agnode(g, tb.data(), 0);
+        Agnode_t *h = agnode(g, hb.data(), 0);
         if (!t || !h) continue;
         Agedge_t *ae = agedge(g, t, h, nullptr, 1);
         if (!ae) continue;
+
         if (!edge->edgeLabel().isEmpty()) {
-            QByteArray v = edge->edgeLabel().toUtf8();
-            agset(ae, eLblKey, v.data());
+            QByteArray v = edge->edgeLabel().toUtf8(); agset(ae, eLblKey, v.data());
         }
         if (edge->edgeColor() != QLatin1String("black")) {
-            QByteArray v = edge->edgeColor().toUtf8();
-            agset(ae, eClrKey, v.data());
+            QByteArray v = edge->edgeColor().toUtf8(); agset(ae, eClrKey, v.data());
         }
         if (edge->edgePenwidth() != 1.0) {
-            QByteArray v = QString::number(edge->edgePenwidth(),'f',2).toLatin1();
-            agset(ae, ePwKey, v.data());
+            QByteArray v = QString::number(edge->edgePenwidth(),'f',2).toLatin1(); agset(ae, ePwKey, v.data());
         }
         if (edge->edgeStyle() != QLatin1String("solid")) {
-            QByteArray v = edge->edgeStyle().toUtf8();
-            agset(ae, eStKey, v.data());
+            QByteArray v = edge->edgeStyle().toUtf8(); agset(ae, eStKey, v.data());
         }
         if (edge->arrowhead() != QLatin1String("normal")) {
-            QByteArray v = edge->arrowhead().toUtf8();
-            agset(ae, eAhKey, v.data());
+            QByteArray v = edge->arrowhead().toUtf8(); agset(ae, eAhKey, v.data());
         }
         if (edge->arrowdir() != QLatin1String("forward")) {
-            QByteArray v = edge->arrowdir().toUtf8();
-            agset(ae, eDirKey, v.data());
+            QByteArray v = edge->arrowdir().toUtf8(); agset(ae, eDirKey, v.data());
         }
         if (edge->edgeWeight() != 1.0) {
-            QByteArray v = QString::number(edge->edgeWeight(),'f',2).toLatin1();
-            agset(ae, eWtKey, v.data());
+            QByteArray v = QString::number(edge->edgeWeight(),'f',2).toLatin1(); agset(ae, eWtKey, v.data());
         }
-        if (!edge->constraint()) {
-            agset(ae, eCnKey, const_cast<char *>("false"));
+        if (!edge->constraint()) { agset(ae, eCnKey, const_cast<char *>("false")); }
+
+        // lp (edge label position)
+        if (edge->labelItem()) {
+            const QPointF lpos = edge->labelItem()->pos(); // center in scene
+            const double lpx = lpos.x() + m_bbLLx;
+            const double lpy = m_bbURy - lpos.y();
+            QByteArray lpb = QStringLiteral("%1,%2").arg(lpx,0,'f',2).arg(lpy,0,'f',2).toLatin1();
+            agset(ae, eLpKey, lpb.data());
         }
     }
 
@@ -862,6 +1059,11 @@ void GraphCanvas::deleteNode(NodeItem *node) {
     if (!node) return;
     const QVector<EdgeItem *> edgesCopy = node->edges();
     for (EdgeItem *e : edgesCopy) {
+        if (e->labelItem()) {
+            m_scene->removeItem(e->labelItem());
+            delete e->labelItem();
+            e->setLabelItem(nullptr);
+        }
         e->tail()->removeEdge(e);
         e->head()->removeEdge(e);
         m_edgeItems.removeAll(e);
@@ -902,6 +1104,11 @@ void GraphCanvas::completeEdge(NodeItem *to) {
 
 void GraphCanvas::deleteEdge(EdgeItem *edge) {
     if (!edge) return;
+    if (edge->labelItem()) {
+        m_scene->removeItem(edge->labelItem());
+        delete edge->labelItem();
+        edge->setLabelItem(nullptr);
+    }
     edge->tail()->removeEdge(edge);
     edge->head()->removeEdge(edge);
     m_edgeItems.removeAll(edge);
@@ -914,56 +1121,14 @@ void GraphCanvas::deleteEdge(EdgeItem *edge) {
 
 void GraphCanvas::editNodeLabel(NodeItem *node) {
     bool ok;
-    const QString v = QInputDialog::getText(
-        this, tr("Edit Label"), tr("Label:"),
+    const QString v = QInputDialog::getText(this, tr("Edit Label"), tr("Label:"),
         QLineEdit::Normal, node->label(), &ok);
     if (ok) { node->setLabel(v); scheduleWriteBack(); }
 }
 
 void GraphCanvas::editNodeShape(NodeItem *node) {
-    static const QStringList kShapes = {
-        QStringLiteral("ellipse"),       QStringLiteral("circle"),
-        QStringLiteral("doublecircle"),  QStringLiteral("box"),
-        QStringLiteral("rectangle"),     QStringLiteral("square"),
-        QStringLiteral("diamond"),       QStringLiteral("parallelogram"),
-        QStringLiteral("hexagon"),       QStringLiteral("octagon"),
-        QStringLiteral("doubleoctagon"), QStringLiteral("tripleoctagon"),
-        QStringLiteral("triangle"),      QStringLiteral("invtriangle"),
-        QStringLiteral("house"),         QStringLiteral("invhouse"),
-        QStringLiteral("trapezium"),     QStringLiteral("invtrapezium"),
-        QStringLiteral("Mdiamond"),      QStringLiteral("Msquare"),
-        QStringLiteral("Mcircle"),       QStringLiteral("star"),
-        QStringLiteral("cylinder"),      QStringLiteral("note"),
-        QStringLiteral("tab"),           QStringLiteral("folder"),
-        QStringLiteral("box3d"),         QStringLiteral("component"),
-        QStringLiteral("polygon"),       QStringLiteral("plain"),
-        QStringLiteral("underline"),     QStringLiteral("promoter"),
-        QStringLiteral("cds"),           QStringLiteral("terminator"),
-        QStringLiteral("utr"),           QStringLiteral("primersite"),
-        QStringLiteral("restrictionsite"), QStringLiteral("fivepoverhang"),
-        QStringLiteral("threepoverhang"), QStringLiteral("noverhang"),
-        QStringLiteral("assembly"),      QStringLiteral("signature"),
-        QStringLiteral("insulator"),     QStringLiteral("ribosite"),
-        QStringLiteral("rnastab"),       QStringLiteral("proteasesite"),
-        QStringLiteral("proteinstab"),   QStringLiteral("rpromoter"),
-        QStringLiteral("rarrow"),        QStringLiteral("larrow"),
-        QStringLiteral("lpromoter"),
-    };
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Edit Shape"));
-    auto *form  = new QFormLayout(&dlg);
-    auto *combo = new QComboBox;
-    combo->addItems(kShapes);
-    const int idx = kShapes.indexOf(node->nodeShape());
-    if (idx >= 0) combo->setCurrentIndex(idx);
-    form->addRow(tr("Shape:"), combo);
-    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    form->addRow(btns);
-    if (dlg.exec() != QDialog::Accepted) return;
-    node->setNodeShape(combo->currentText());
-    scheduleWriteBack();
+    // Quick shape — delegate to full properties dialog
+    editNodeProperties(node);
 }
 
 void GraphCanvas::editNodePosition(NodeItem *node) {
@@ -985,13 +1150,214 @@ void GraphCanvas::editNodePosition(NodeItem *node) {
     scheduleWriteBack();
 }
 
+void GraphCanvas::editNodeProperties(NodeItem *node) {
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Node Properties — %1").arg(node->name()));
+    dlg.setMinimumWidth(420);
+    auto *mainLayout = new QVBoxLayout(&dlg);
+    auto *tabs = new QTabWidget(&dlg);
+
+    // ── Tab 1: Appearance ──
+    auto *appTab  = new QWidget;
+    auto *appForm = new QFormLayout(appTab);
+
+    auto *labelEdit = new QLineEdit(node->label());
+
+    static const QStringList kShapes = {
+        QStringLiteral("ellipse"),       QStringLiteral("circle"),
+        QStringLiteral("doublecircle"),  QStringLiteral("box"),
+        QStringLiteral("rectangle"),     QStringLiteral("square"),
+        QStringLiteral("diamond"),       QStringLiteral("parallelogram"),
+        QStringLiteral("hexagon"),       QStringLiteral("octagon"),
+        QStringLiteral("doubleoctagon"), QStringLiteral("tripleoctagon"),
+        QStringLiteral("triangle"),      QStringLiteral("invtriangle"),
+        QStringLiteral("house"),         QStringLiteral("invhouse"),
+        QStringLiteral("trapezium"),     QStringLiteral("invtrapezium"),
+        QStringLiteral("Mdiamond"),      QStringLiteral("Msquare"),
+        QStringLiteral("Mcircle"),       QStringLiteral("star"),
+        QStringLiteral("cylinder"),      QStringLiteral("note"),
+        QStringLiteral("tab"),           QStringLiteral("folder"),
+        QStringLiteral("box3d"),         QStringLiteral("component"),
+        QStringLiteral("polygon"),       QStringLiteral("plain"),
+        QStringLiteral("underline"),     QStringLiteral("promoter"),
+        QStringLiteral("cds"),           QStringLiteral("terminator"),
+        QStringLiteral("utr"),           QStringLiteral("rarrow"),
+        QStringLiteral("larrow"),        QStringLiteral("lpromoter"),
+        QStringLiteral("rpromoter"),
+    };
+    auto *shapeCombo = new QComboBox;
+    shapeCombo->addItems(kShapes);
+    { int i = kShapes.indexOf(node->nodeShape()); if (i>=0) shapeCombo->setCurrentIndex(i); }
+
+    // Color pickers (the onChange lambdas are no-ops here; we read values on accept)
+    QString newFill   = node->fillcolor();
+    QString newBorder = node->bordercolor();
+    QString newFont   = node->fontcolor();
+    auto *fillW   = makeColorWidget(node->fillcolor(),   &dlg, [&newFill](const QString &c)  { newFill   = c; });
+    auto *borderW = makeColorWidget(node->bordercolor(), &dlg, [&newBorder](const QString &c){ newBorder = c; });
+    auto *fontW   = makeColorWidget(node->fontcolor(),   &dlg, [&newFont](const QString &c)  { newFont   = c; });
+
+    auto *fontnameEdit = new QLineEdit(node->fontname());
+    auto *fontsizeSpin = new QDoubleSpinBox;
+    fontsizeSpin->setRange(4, 144); fontsizeSpin->setDecimals(1); fontsizeSpin->setValue(node->fontsize());
+
+    // Style checkboxes
+    auto *filledCb    = new QCheckBox(QStringLiteral("filled"));
+    auto *dashedCb    = new QCheckBox(QStringLiteral("dashed"));
+    auto *dottedCb    = new QCheckBox(QStringLiteral("dotted"));
+    auto *boldCb      = new QCheckBox(QStringLiteral("bold"));
+    auto *roundedCb   = new QCheckBox(QStringLiteral("rounded"));
+    auto *diagonalsCb = new QCheckBox(QStringLiteral("diagonals"));
+    const QStringList currentStyle = node->nodeStyle().split(
+        QRegularExpression(QStringLiteral("[,\\s]+")), Qt::SkipEmptyParts);
+    filledCb->setChecked(currentStyle.contains(QStringLiteral("filled"),    Qt::CaseInsensitive));
+    dashedCb->setChecked(currentStyle.contains(QStringLiteral("dashed"),    Qt::CaseInsensitive));
+    dottedCb->setChecked(currentStyle.contains(QStringLiteral("dotted"),    Qt::CaseInsensitive));
+    boldCb->setChecked  (currentStyle.contains(QStringLiteral("bold"),      Qt::CaseInsensitive));
+    roundedCb->setChecked(currentStyle.contains(QStringLiteral("rounded"),  Qt::CaseInsensitive));
+    diagonalsCb->setChecked(currentStyle.contains(QStringLiteral("diagonals"), Qt::CaseInsensitive));
+    auto *styleBox = new QWidget;
+    auto *styleHL  = new QHBoxLayout(styleBox);
+    styleHL->setContentsMargins(0,0,0,0);
+    for (QCheckBox *cb : {filledCb, dashedCb, dottedCb, boldCb, roundedCb, diagonalsCb})
+        styleHL->addWidget(cb);
+    styleHL->addStretch();
+
+    auto *peripheriesSpin = new QSpinBox;
+    peripheriesSpin->setRange(0, 5); peripheriesSpin->setValue(node->peripheries());
+
+    appForm->addRow(tr("Label:"),       labelEdit);
+    appForm->addRow(tr("Shape:"),       shapeCombo);
+    appForm->addRow(tr("Fill color:"),  fillW);
+    appForm->addRow(tr("Border color:"),borderW);
+    appForm->addRow(tr("Font color:"),  fontW);
+    appForm->addRow(tr("Font name:"),   fontnameEdit);
+    appForm->addRow(tr("Font size:"),   fontsizeSpin);
+    appForm->addRow(tr("Style:"),       styleBox);
+    appForm->addRow(tr("Peripheries:"), peripheriesSpin);
+
+    // ── Tab 2: Geometry ──
+    auto *geoTab  = new QWidget;
+    auto *geoForm = new QFormLayout(geoTab);
+
+    const QPointF ctr = node->mapToScene(node->boundingRect().center());
+    auto *posXSpin = new QDoubleSpinBox; posXSpin->setRange(-99999,99999); posXSpin->setDecimals(1); posXSpin->setValue(ctr.x());
+    auto *posYSpin = new QDoubleSpinBox; posYSpin->setRange(-99999,99999); posYSpin->setDecimals(1); posYSpin->setValue(ctr.y());
+    auto *widthSpin  = new QDoubleSpinBox; widthSpin->setRange(0.1,100); widthSpin->setDecimals(3); widthSpin->setSuffix(QStringLiteral(" in")); widthSpin->setValue(node->boundingRect().width()/72.0);
+    auto *heightSpin = new QDoubleSpinBox; heightSpin->setRange(0.1,100); heightSpin->setDecimals(3); heightSpin->setSuffix(QStringLiteral(" in")); heightSpin->setValue(node->boundingRect().height()/72.0);
+    auto *fixedsizeCb = new QCheckBox; fixedsizeCb->setChecked(node->dotAttr(QStringLiteral("fixedsize")) == QStringLiteral("true"));
+    auto *pinCb  = new QCheckBox; pinCb->setChecked(node->dotAttr(QStringLiteral("pin")) == QStringLiteral("true"));
+    auto *orientSpin = new QDoubleSpinBox; orientSpin->setRange(-360,360); orientSpin->setDecimals(1);
+    orientSpin->setValue(node->dotAttr(QStringLiteral("orientation")).toDouble());
+    auto *marginEdit = new QLineEdit(node->dotAttr(QStringLiteral("margin")));
+    auto *skewSpin  = new QDoubleSpinBox; skewSpin->setRange(-100,100); skewSpin->setDecimals(2);
+    skewSpin->setValue(node->dotAttr(QStringLiteral("skew")).toDouble());
+    auto *distSpin  = new QDoubleSpinBox; distSpin->setRange(-100,100); distSpin->setDecimals(2);
+    distSpin->setValue(node->dotAttr(QStringLiteral("distortion")).toDouble());
+
+    geoForm->addRow(tr("Position X (scene):"), posXSpin);
+    geoForm->addRow(tr("Position Y (scene):"), posYSpin);
+    geoForm->addRow(tr("Width:"),   widthSpin);
+    geoForm->addRow(tr("Height:"),  heightSpin);
+    geoForm->addRow(tr("Fixed size:"),  fixedsizeCb);
+    geoForm->addRow(tr("Pin:"),         pinCb);
+    geoForm->addRow(tr("Orientation:"), orientSpin);
+    geoForm->addRow(tr("Margin:"),      marginEdit);
+    geoForm->addRow(tr("Skew:"),        skewSpin);
+    geoForm->addRow(tr("Distortion:"),  distSpin);
+
+    // ── Tab 3: Links / Meta ──
+    auto *metaTab  = new QWidget;
+    auto *metaForm = new QFormLayout(metaTab);
+
+    auto *tooltipEdit = new QLineEdit(node->dotAttr(QStringLiteral("tooltip")));
+    auto *urlEdit     = new QLineEdit(node->dotAttr(QStringLiteral("URL")));
+    auto *targetEdit  = new QLineEdit(node->dotAttr(QStringLiteral("target")));
+    auto *commentEdit = new QLineEdit(node->dotAttr(QStringLiteral("comment")));
+    auto *groupEdit   = new QLineEdit(node->dotAttr(QStringLiteral("group")));
+    auto *layerEdit   = new QLineEdit(node->dotAttr(QStringLiteral("layer")));
+
+    metaForm->addRow(tr("Tooltip:"), tooltipEdit);
+    metaForm->addRow(tr("URL:"),     urlEdit);
+    metaForm->addRow(tr("Target:"),  targetEdit);
+    metaForm->addRow(tr("Comment:"), commentEdit);
+    metaForm->addRow(tr("Group:"),   groupEdit);
+    metaForm->addRow(tr("Layer:"),   layerEdit);
+
+    tabs->addTab(appTab,  tr("Appearance"));
+    tabs->addTab(geoTab,  tr("Geometry"));
+    tabs->addTab(metaTab, tr("Links / Meta"));
+
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    mainLayout->addWidget(tabs);
+    mainLayout->addWidget(btns);
+
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    // Apply appearance
+    node->setLabel    (labelEdit->text());
+    node->setNodeShape(shapeCombo->currentText());
+    node->setFillcolor(newFill);
+    node->setBordercolor(newBorder);
+    node->setFontcolor(newFont);
+    node->setFontname (fontnameEdit->text());
+    node->setFontsize (fontsizeSpin->value());
+    {
+        QStringList flags;
+        if (filledCb->isChecked())    flags << QStringLiteral("filled");
+        if (dashedCb->isChecked())    flags << QStringLiteral("dashed");
+        if (dottedCb->isChecked())    flags << QStringLiteral("dotted");
+        if (boldCb->isChecked())      flags << QStringLiteral("bold");
+        if (roundedCb->isChecked())   flags << QStringLiteral("rounded");
+        if (diagonalsCb->isChecked()) flags << QStringLiteral("diagonals");
+        node->setNodeStyle(flags.join(u','));
+    }
+    node->setPeripheries(peripheriesSpin->value());
+
+    // Apply geometry
+    const qreal newW = widthSpin->value()  * 72.0;
+    const qreal newH = heightSpin->value() * 72.0;
+    if (qAbs(newW - node->boundingRect().width()) > 0.5 ||
+        qAbs(newH - node->boundingRect().height()) > 0.5) {
+        node->setSize(newW, newH);
+    }
+    const QPointF newCtr(posXSpin->value(), posYSpin->value());
+    node->setPos(newCtr - node->boundingRect().center());
+    for (EdgeItem *e : std::as_const(node->edges())) e->updatePos();
+
+    // Apply passthrough attrs
+    auto setDA = [node](const QString &k, const QString &v) {
+        if (v.isEmpty()) node->setDotAttr(k, QString());
+        else             node->setDotAttr(k, v);
+    };
+    setDA(QStringLiteral("fixedsize"),  fixedsizeCb->isChecked()  ? QStringLiteral("true") : QString());
+    setDA(QStringLiteral("pin"),        pinCb->isChecked()         ? QStringLiteral("true") : QString());
+    setDA(QStringLiteral("orientation"),orientSpin->value() != 0.0 ? QString::number(orientSpin->value(),'f',1) : QString());
+    setDA(QStringLiteral("margin"),     marginEdit->text());
+    setDA(QStringLiteral("skew"),       skewSpin->value()  != 0.0  ? QString::number(skewSpin->value(),'f',2)  : QString());
+    setDA(QStringLiteral("distortion"), distSpin->value()  != 0.0  ? QString::number(distSpin->value(),'f',2)  : QString());
+    setDA(QStringLiteral("tooltip"),    tooltipEdit->text());
+    setDA(QStringLiteral("URL"),        urlEdit->text());
+    setDA(QStringLiteral("target"),     targetEdit->text());
+    setDA(QStringLiteral("comment"),    commentEdit->text());
+    setDA(QStringLiteral("group"),      groupEdit->text());
+    setDA(QStringLiteral("layer"),      layerEdit->text());
+
+    scheduleWriteBack();
+}
+
 void GraphCanvas::editEdgeProperties(EdgeItem *edge) {
     QDialog dlg(this);
     dlg.setWindowTitle(tr("Edge Properties"));
     auto *form = new QFormLayout(&dlg);
 
     auto *labelEdit = new QLineEdit(edge->edgeLabel());
-    auto *colorEdit = new QLineEdit(edge->edgeColor());
+
+    QString newColor = edge->edgeColor();
+    auto *colorW = makeColorWidget(edge->edgeColor(), &dlg,
+                                    [&newColor](const QString &c) { newColor = c; });
 
     auto *penwidthSpin = new QDoubleSpinBox;
     penwidthSpin->setRange(0.1, 20.0); penwidthSpin->setDecimals(1);
@@ -1018,13 +1384,11 @@ void GraphCanvas::editEdgeProperties(EdgeItem *edge) {
     { int i = dirs.indexOf(edge->arrowdir()); if (i>=0) dirCombo->setCurrentIndex(i); }
 
     auto *weightSpin = new QDoubleSpinBox;
-    weightSpin->setRange(0.0, 1000.0); weightSpin->setDecimals(1);
-    weightSpin->setSingleStep(1.0);    weightSpin->setValue(edge->edgeWeight());
-
+    weightSpin->setRange(0.0, 1000.0); weightSpin->setDecimals(1); weightSpin->setValue(edge->edgeWeight());
     auto *constraintCheck = new QCheckBox; constraintCheck->setChecked(edge->constraint());
 
     form->addRow(tr("Label:"),           labelEdit);
-    form->addRow(tr("Color:"),           colorEdit);
+    form->addRow(tr("Color:"),           colorW);
     form->addRow(tr("Pen width:"),       penwidthSpin);
     form->addRow(tr("Style:"),           styleCombo);
     form->addRow(tr("Arrowhead:"),       arrowheadCombo);
@@ -1036,11 +1400,23 @@ void GraphCanvas::editEdgeProperties(EdgeItem *edge) {
     connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(btns);
-
     if (dlg.exec() != QDialog::Accepted) return;
-    edge->setEdgeLabel   (labelEdit->text());
-    edge->setEdgeColor   (colorEdit->text().isEmpty()
-                              ? QStringLiteral("black") : colorEdit->text());
+
+    // Handle label item creation/removal
+    const QString newLabel = labelEdit->text();
+    edge->setEdgeLabel(newLabel);
+    if (!newLabel.isEmpty() && !edge->labelItem()) {
+        auto *lbl = new EdgeLabelItem(newLabel, edge, this);
+        lbl->syncToMidpoint();
+        m_scene->addItem(lbl);
+        edge->setLabelItem(lbl);
+    } else if (newLabel.isEmpty() && edge->labelItem()) {
+        m_scene->removeItem(edge->labelItem());
+        delete edge->labelItem();
+        edge->setLabelItem(nullptr);
+    }
+
+    edge->setEdgeColor   (newColor.isEmpty() ? QStringLiteral("black") : newColor);
     edge->setEdgePenwidth(penwidthSpin->value());
     edge->setEdgeStyle   (styleCombo->currentText());
     edge->setArrowhead   (arrowheadCombo->currentText());

@@ -21,6 +21,7 @@
 #include <gvc/gvc.h>
 
 class EdgeItem;
+class EdgeLabelItem;
 class GraphCanvas;
 class MdiChild;
 class QGraphicsScene;
@@ -38,6 +39,29 @@ public:
     const QString &nodeShape() const { return m_shape; }
     void setLabel    (const QString &l) { m_label = l; update(); }
     void setNodeShape(const QString &s) { m_shape = s; update(); }
+    void setSize(qreal w, qreal h) { prepareGeometryChange(); m_width = w; m_height = h; update(); }
+
+    // Visual DOT attributes
+    QString fillcolor()   const { return m_fillcolor;   }
+    QString bordercolor() const { return m_bordercolor; }
+    QString fontcolor()   const { return m_fontcolor;   }
+    QString fontname()    const { return m_fontname;    }
+    double  fontsize()    const { return m_fontsize;    }
+    QString nodeStyle()   const { return m_nodeStyle;   }
+    int     peripheries() const { return m_peripheries; }
+
+    void setFillcolor  (const QString &v) { m_fillcolor   = v; update(); }
+    void setBordercolor(const QString &v) { m_bordercolor = v; update(); }
+    void setFontcolor  (const QString &v) { m_fontcolor   = v; update(); }
+    void setFontname   (const QString &v) { m_fontname    = v; update(); }
+    void setFontsize   (double v)         { m_fontsize    = v; update(); }
+    void setNodeStyle  (const QString &v) { m_nodeStyle   = v; update(); }
+    void setPeripheries(int v)            { m_peripheries = v; update(); }
+
+    // Passthrough DOT attrs (tooltip, URL, group, etc.)
+    QString dotAttr(const QString &key) const { return m_dotAttrs.value(key); }
+    void    setDotAttr(const QString &key, const QString &val) { m_dotAttrs[key] = val; }
+    const QMap<QString, QString> &dotAttrs() const { return m_dotAttrs; }
 
     void addEdge   (EdgeItem *edge);
     void removeEdge(EdgeItem *edge);
@@ -53,12 +77,45 @@ protected:
     void contextMenuEvent(QGraphicsSceneContextMenuEvent *event) override;
 
 private:
-    QString      m_name;
-    QString      m_label;
-    QString      m_shape;
-    qreal        m_width;
-    qreal        m_height;
-    QVector<EdgeItem *> m_edges;
+    QString m_name;
+    QString m_label;
+    QString m_shape;
+    qreal   m_width;
+    qreal   m_height;
+
+    QString m_fillcolor   = QStringLiteral("white");
+    QString m_bordercolor = QStringLiteral("black");
+    QString m_fontcolor   = QStringLiteral("black");
+    QString m_fontname;
+    double  m_fontsize    = 14.0;
+    QString m_nodeStyle;
+    int     m_peripheries = 1;
+
+    QMap<QString, QString> m_dotAttrs;
+    QVector<EdgeItem *>    m_edges;
+    GraphCanvas           *m_canvas;
+};
+
+// Draggable edge label (lp attribute).
+class EdgeLabelItem : public QGraphicsItem {
+public:
+    EdgeLabelItem(const QString &text, EdgeItem *edge, GraphCanvas *canvas,
+                  QGraphicsItem *parent = nullptr);
+
+    const QString &text() const { return m_text; }
+    void setText(const QString &t) { m_text = t; update(); }
+    void syncToMidpoint();
+
+    QRectF boundingRect() const override;
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *,
+               QWidget *) override;
+
+protected:
+    QVariant itemChange(GraphicsItemChange change, const QVariant &value) override;
+
+private:
+    QString      m_text;
+    EdgeItem    *m_edge;
     GraphCanvas *m_canvas;
 };
 
@@ -72,7 +129,9 @@ public:
     NodeItem *tail() const { return m_tail; }
     NodeItem *head() const { return m_head; }
 
-    // DOT properties
+    EdgeLabelItem *labelItem() const        { return m_labelItem; }
+    void setLabelItem(EdgeLabelItem *item)  { m_labelItem = item; }
+
     QString edgeLabel()    const { return m_label;      }
     QString edgeColor()    const { return m_color;      }
     double  edgePenwidth() const { return m_penwidth;   }
@@ -82,7 +141,7 @@ public:
     double  edgeWeight()   const { return m_weight;     }
     bool    constraint()   const { return m_constraint; }
 
-    void setEdgeLabel   (const QString &v) { m_label     = v; update(); }
+    void setEdgeLabel   (const QString &v) { m_label     = v; if (m_labelItem) m_labelItem->setText(v); update(); }
     void setEdgeColor   (const QString &v) { m_color     = v; update(); }
     void setEdgePenwidth(double v)         { m_penwidth  = v; update(); }
     void setEdgeStyle   (const QString &v) { m_style     = v; update(); }
@@ -104,10 +163,11 @@ private:
                       double angle, const QString &style,
                       const QColor &col) const;
 
-    NodeItem    *m_tail;
-    NodeItem    *m_head;
-    GraphCanvas *m_canvas;
-    QLineF       m_line;
+    NodeItem      *m_tail;
+    NodeItem      *m_head;
+    GraphCanvas   *m_canvas;
+    EdgeLabelItem *m_labelItem = nullptr;
+    QLineF         m_line;
 
     QString m_label;
     QString m_color      = QStringLiteral("black");
@@ -136,7 +196,7 @@ private:
     GraphCanvas *m_canvas;
 };
 
-// Interactive canvas window.  Call loadGraph() after a successful gvLayout().
+// Interactive canvas window.
 class GraphCanvas : public QMainWindow {
     Q_OBJECT
 public:
@@ -146,9 +206,8 @@ public:
 
     void scheduleWriteBack();
     void writeBack();
-    void flushWriteBack(); // synchronous: stop timer and write immediately
+    void flushWriteBack();
 
-    // Structural operations
     void createNodeAt(const QPointF &scenePos);
     void deleteNode(NodeItem *node);
     void startConnecting(NodeItem *from);
@@ -156,10 +215,10 @@ public:
     void completeEdge(NodeItem *to);
     void deleteEdge(EdgeItem *edge);
 
-    // Property editing
-    void editNodeLabel   (NodeItem *node);
-    void editNodeShape   (NodeItem *node);
-    void editNodePosition(NodeItem *node);
+    void editNodeLabel     (NodeItem *node);
+    void editNodeShape     (NodeItem *node);
+    void editNodePosition  (NodeItem *node);
+    void editNodeProperties(NodeItem *node);
     void editEdgeProperties(EdgeItem *edge);
 
     bool    snapEnabled() const { return m_snapEnabled; }
@@ -168,15 +227,20 @@ public:
     void    setGridSize(int px)     { m_gridSize = px; }
     QPointF snapToGrid(const QPointF &pos) const;
 
-    MdiChild      *graphWindow = nullptr;
-    QMdiSubWindow *subWindowRef = nullptr;
+    bool m_userHasMoved = false;
+    bool m_loading      = false;
+
+    MdiChild      *graphWindow   = nullptr;
+    QMdiSubWindow *subWindowRef  = nullptr;
 
 signals:
     void dotUpdated(const QString &dot);
+    void requestManualLayout();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
     void showEvent(QShowEvent  *event)  override;
+
 
 private:
     QGraphicsScene *m_scene;

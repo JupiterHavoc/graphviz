@@ -137,7 +137,7 @@ CMainWindow::CMainWindow(const QStringList &files) {
   setUnifiedTitleAndToolBarOnMac(true);
   QComboBox *cb =
       frmSettings->findChild<QComboBox *>(QStringLiteral("cbLayout"));
-  dfltLayoutIdx = LoadPlugins(*cb, frmSettings->gvc, "layout", {}, "dot");
+  dfltLayoutIdx = LoadPlugins(*cb, frmSettings->gvc, "layout", {QStringLiteral("manual")}, "dot");
   cb = frmSettings->findChild<QComboBox *>(QStringLiteral("cbExtension"));
   dfltRenderIdx = LoadPlugins(*cb, frmSettings->gvc, "device", xtra, "png");
   statusBar()->showMessage(tr("Ready"));
