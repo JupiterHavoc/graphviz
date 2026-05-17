@@ -1,7 +1,24 @@
 digraph DG {
-  A -> B;
-  A -> C;
-
-  B -> D;
-  B -> E;
+	graph [bb="0 0 276 180"];
+	node [label="\N",
+		shape=ellipse
+	];
+	A	[label=A,
+		pos="94.19,162.00!"];
+	B	[label=MMMM,
+		pos="167.19,90.00!"];
+	A -> B;
+	C	[label="vghf98786**--",
+		pos="66.19,18.00!"];
+	A -> C;
+	B -> C;
+	D	[label=D,
+		pos="177.19,18.00!"];
+	B -> D;
+	E	[label=E,
+		pos="249.19,18.00!"];
+	B -> E;
+	node1	[label=jkh,
+		pos="218.00,142.75!"];
+	node1 -> B;
 }
