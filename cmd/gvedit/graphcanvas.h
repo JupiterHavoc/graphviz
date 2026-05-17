@@ -15,6 +15,7 @@
 #include <QMainWindow>
 #include <QMap>
 #include <QString>
+#include <QTimer>
 #include <QVector>
 
 #include <gvc/gvc.h>
@@ -35,9 +36,10 @@ public:
     const QString &name()      const { return m_name;  }
     const QString &label()     const { return m_label; }
     const QString &nodeShape() const { return m_shape; }
-    void setLabel(const QString &l) { m_label = l; update(); }
+    void setLabel    (const QString &l) { m_label = l; update(); }
+    void setNodeShape(const QString &s) { m_shape = s; update(); }
 
-    void addEdge(EdgeItem *edge);
+    void addEdge   (EdgeItem *edge);
     void removeEdge(EdgeItem *edge);
     const QVector<EdgeItem *> &edges() const { return m_edges; }
 
@@ -60,7 +62,7 @@ private:
     GraphCanvas *m_canvas;
 };
 
-// Straight-line edge with arrowhead; updates position when nodes move.
+// Edge with full DOT property support.
 class EdgeItem : public QGraphicsItem {
 public:
     EdgeItem(NodeItem *tail, NodeItem *head,
@@ -69,6 +71,25 @@ public:
 
     NodeItem *tail() const { return m_tail; }
     NodeItem *head() const { return m_head; }
+
+    // DOT properties
+    QString edgeLabel()    const { return m_label;      }
+    QString edgeColor()    const { return m_color;      }
+    double  edgePenwidth() const { return m_penwidth;   }
+    QString edgeStyle()    const { return m_style;      }
+    QString arrowhead()    const { return m_arrowhead;  }
+    QString arrowdir()     const { return m_arrowdir;   }
+    double  edgeWeight()   const { return m_weight;     }
+    bool    constraint()   const { return m_constraint; }
+
+    void setEdgeLabel   (const QString &v) { m_label     = v; update(); }
+    void setEdgeColor   (const QString &v) { m_color     = v; update(); }
+    void setEdgePenwidth(double v)         { m_penwidth  = v; update(); }
+    void setEdgeStyle   (const QString &v) { m_style     = v; update(); }
+    void setArrowhead   (const QString &v) { m_arrowhead = v; update(); }
+    void setArrowdir    (const QString &v) { m_arrowdir  = v; update(); }
+    void setEdgeWeight  (double v)         { m_weight    = v; }
+    void setConstraint  (bool v)           { m_constraint = v; }
 
     QRectF       boundingRect() const override;
     QPainterPath shape()        const override;
@@ -79,10 +100,24 @@ protected:
     void contextMenuEvent(QGraphicsSceneContextMenuEvent *event) override;
 
 private:
+    void drawArrowTip(QPainter *painter, const QPointF &tip,
+                      double angle, const QString &style,
+                      const QColor &col) const;
+
     NodeItem    *m_tail;
     NodeItem    *m_head;
     GraphCanvas *m_canvas;
     QLineF       m_line;
+
+    QString m_label;
+    QString m_color      = QStringLiteral("black");
+    double  m_penwidth   = 1.0;
+    QString m_style      = QStringLiteral("solid");
+    QString m_arrowhead  = QStringLiteral("normal");
+    QString m_arrowdir   = QStringLiteral("forward");
+    double  m_weight     = 1.0;
+    bool    m_constraint = true;
+
     static constexpr double kArrowSize = 10.0;
 };
 
@@ -109,10 +144,9 @@ public:
 
     void loadGraph(Agraph_t *g);
 
-    // Called by nodes/view to trigger deferred write-back.
     void scheduleWriteBack();
-    // Immediately regenerate DOT from scene and emit dotUpdated.
     void writeBack();
+    void flushWriteBack(); // synchronous: stop timer and write immediately
 
     // Structural operations
     void createNodeAt(const QPointF &scenePos);
@@ -121,11 +155,17 @@ public:
     void cancelConnecting();
     void completeEdge(NodeItem *to);
     void deleteEdge(EdgeItem *edge);
-    void editNodeLabel(NodeItem *node);
+
+    // Property editing
+    void editNodeLabel   (NodeItem *node);
+    void editNodeShape   (NodeItem *node);
     void editNodePosition(NodeItem *node);
+    void editEdgeProperties(EdgeItem *edge);
 
     bool    snapEnabled() const { return m_snapEnabled; }
     int     gridSize()    const { return m_gridSize;    }
+    void    setSnapEnabled(bool on) { m_snapEnabled = on; }
+    void    setGridSize(int px)     { m_gridSize = px; }
     QPointF snapToGrid(const QPointF &pos) const;
 
     MdiChild      *graphWindow = nullptr;
@@ -143,16 +183,16 @@ private:
     CanvasView     *m_view;
     QMap<QString, NodeItem *> m_nodeItems;
     QVector<EdgeItem *>       m_edgeItems;
+    QTimer         *m_writeTimer;
 
     QString    m_originalDot;
-    QString    m_graphName  = QStringLiteral("G");
-    Agdesc_t   m_graphDesc  = Agdirected;
+    QString    m_graphName = QStringLiteral("G");
+    Agdesc_t   m_graphDesc = Agdirected;
     double     m_bbLLx      = 0.0;
     double     m_bbURy      = 0.0;
     bool       m_snapEnabled = false;
     int        m_gridSize   = 20;
     bool       m_firstShow  = true;
-    bool       m_writePending = false;
     int        m_nodeCounter  = 0;
     NodeItem  *m_connectingFrom = nullptr;
 

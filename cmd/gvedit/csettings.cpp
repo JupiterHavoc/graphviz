@@ -278,6 +278,8 @@ bool CFrmSettings::loadGraph(MdiChild *m) {
     graph = nullptr;
   }
   graphData.clear();
+  if (m->canvasFrm)
+    m->canvasFrm->flushWriteBack();
   graphData.append(m->toPlainText());
   setActiveWindow(m);
   return true;
