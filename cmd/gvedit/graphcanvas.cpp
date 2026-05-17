@@ -155,17 +155,16 @@ void NodeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidge
     // Style flags
     const QStringList styleFlags = m_nodeStyle.split(QRegularExpression(QStringLiteral("[,\\s]+")),
                                                       Qt::SkipEmptyParts);
-    const bool hasFilled    = styleFlags.contains(QStringLiteral("filled"),    Qt::CaseInsensitive);
     const bool hasDashed    = styleFlags.contains(QStringLiteral("dashed"),    Qt::CaseInsensitive);
     const bool hasDotted    = styleFlags.contains(QStringLiteral("dotted"),    Qt::CaseInsensitive);
     const bool hasBold      = styleFlags.contains(QStringLiteral("bold"),      Qt::CaseInsensitive);
     const bool hasRounded   = styleFlags.contains(QStringLiteral("rounded"),   Qt::CaseInsensitive);
     const bool hasDiagonals = styleFlags.contains(QStringLiteral("diagonals"), Qt::CaseInsensitive);
 
-    // Fill
-    QColor fill = hasFilled ? parseColor(m_fillcolor) : QColor(Qt::white);
+    // Fill — always show fillcolor on canvas for immediate feedback
+    QColor fill = parseColor(m_fillcolor);
     if (!fill.isValid()) fill = QColor(Qt::white);
-    if (isSelected()) fill = QColor(0xAD, 0xD8, 0xE6);
+    if (isSelected()) fill = fill.lighter(140);
     painter->setBrush(fill);
 
     // Border
@@ -371,7 +370,10 @@ QVariant NodeItem::itemChange(GraphicsItemChange change, const QVariant &value) 
     if (change == ItemPositionChange && m_canvas && m_canvas->snapEnabled())
         return m_canvas->snapToGrid(value.toPointF());
     if (change == ItemPositionHasChanged) {
-        for (EdgeItem *e : std::as_const(m_edges)) e->updatePos();
+        for (EdgeItem *e : std::as_const(m_edges)) {
+            e->updatePos();
+            if (e->labelItem()) e->labelItem()->syncToMidpoint();
+        }
         if (m_canvas && !m_canvas->m_loading && !m_canvas->m_userHasMoved) {
             m_canvas->m_userHasMoved = true;
             GraphCanvas *c = m_canvas;
@@ -443,9 +445,29 @@ QRectF EdgeLabelItem::boundingRect() const {
 void EdgeLabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) {
     painter->setRenderHint(QPainter::Antialiasing);
     const QRectF r = boundingRect();
-    painter->setBrush(QColor(255, 255, 255, 210));
-    painter->setPen(isSelected() ? QPen(Qt::blue, 1) : Qt::NoPen);
+    const bool highlighted = isSelected() || (m_edge && m_edge->isSelected());
+
+    // Leader line from label center (0,0) to edge midpoint in item coords
+    if (m_edge) {
+        const QLineF edgeLine(
+            m_edge->tail()->mapToScene(m_edge->tail()->boundingRect().center()),
+            m_edge->head()->mapToScene(m_edge->head()->boundingRect().center()));
+        const QPointF midScene = edgeLine.center();
+        const QPointF midLocal = mapFromScene(midScene);
+        // Only draw if label is not sitting directly on the midpoint
+        if (QLineF(QPointF(0,0), midLocal).length() > 6.0) {
+            QPen leaderPen(QColor(120, 120, 120, 160), 0.8, Qt::DashLine);
+            leaderPen.setDashPattern({3.0, 3.0});
+            painter->setPen(leaderPen);
+            painter->drawLine(QPointF(0, 0), midLocal);
+        }
+    }
+
+    // Background box
+    painter->setBrush(highlighted ? QColor(200, 220, 255, 220) : QColor(255, 255, 255, 210));
+    painter->setPen(highlighted ? QPen(QColor(0, 100, 220), 1.5) : Qt::NoPen);
     painter->drawRect(r);
+
     painter->setPen(Qt::black);
     painter->drawText(r, Qt::AlignCenter, m_text);
 }
@@ -453,6 +475,11 @@ void EdgeLabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, Q
 QVariant EdgeLabelItem::itemChange(GraphicsItemChange change, const QVariant &value) {
     if (change == ItemPositionHasChanged && m_canvas)
         m_canvas->scheduleWriteBack();
+    if (change == ItemSelectedHasChanged && m_edge) {
+        const bool sel = value.toBool();
+        if (m_edge->isSelected() != sel) m_edge->setSelected(sel);
+        m_edge->update();
+    }
     return QGraphicsItem::itemChange(change, value);
 }
 
@@ -493,9 +520,11 @@ void EdgeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidge
 
     QColor edgeCol(m_color.isEmpty() ? QStringLiteral("black") : m_color);
     if (!edgeCol.isValid()) edgeCol = Qt::darkGray;
-    const QColor col = isSelected() ? Qt::blue : edgeCol;
+    const bool sel  = isSelected();
+    const QColor col   = sel ? QColor(0, 100, 220) : edgeCol;
+    const double width = sel ? std::max(m_penwidth + 2.0, 3.5) : m_penwidth;
 
-    QPen pen(col, m_penwidth);
+    QPen pen(col, width);
     pen.setCapStyle(Qt::FlatCap);
     if (m_style == QLatin1String("dashed"))
         pen.setStyle(Qt::DashLine);
@@ -588,6 +617,15 @@ void EdgeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
             QTimer::singleShot(0, canvas, [canvas, self]() { canvas->deleteEdge(self); });
         }
     }
+}
+
+QVariant EdgeItem::itemChange(GraphicsItemChange change, const QVariant &value) {
+    if (change == ItemSelectedHasChanged && m_labelItem) {
+        const bool sel = value.toBool();
+        if (m_labelItem->isSelected() != sel) m_labelItem->setSelected(sel);
+        m_labelItem->update();
+    }
+    return QGraphicsItem::itemChange(change, value);
 }
 
 // ── CanvasView ────────────────────────────────────────────────────────────────
@@ -951,18 +989,10 @@ void GraphCanvas::writeBack() {
         QByteArray fb = item->fillcolor().toUtf8();      agset(n, fillKey, fb.data());
         QByteArray bb2= item->bordercolor().toUtf8();    agset(n, brdKey,  bb2.data());
         QByteArray fcb= item->fontcolor().toUtf8();      agset(n, fcKey,   fcb.data());
-        if (!item->fontname().isEmpty()) {
-            QByteArray fnb = item->fontname().toUtf8(); agset(n, fnKey, fnb.data());
-        }
-        if (item->fontsize() != 14.0) {
-            QByteArray fsb = QString::number(item->fontsize(),'f',1).toLatin1(); agset(n, fsKey, fsb.data());
-        }
-        if (!item->nodeStyle().isEmpty()) {
-            QByteArray stb = item->nodeStyle().toUtf8(); agset(n, stKey, stb.data());
-        }
-        if (item->peripheries() != 1) {
-            QByteArray pb2 = QString::number(item->peripheries()).toLatin1(); agset(n, periKey, pb2.data());
-        }
+        { QByteArray fnb = item->fontname().toUtf8();                        agset(n, fnKey,   fnb.data()); }
+        { QByteArray fsb = QString::number(item->fontsize(),'f',1).toLatin1(); agset(n, fsKey,   fsb.data()); }
+        { QByteArray stb = item->nodeStyle().toUtf8();                        agset(n, stKey,   stb.data()); }
+        { QByteArray pb2 = QString::number(item->peripheries()).toLatin1();   agset(n, periKey, pb2.data()); }
         // width/height in inches
         QByteArray wb = QString::number(item->boundingRect().width()/72.0,'f',3).toLatin1();
         agset(n, widthKey, wb.data());
@@ -999,28 +1029,14 @@ void GraphCanvas::writeBack() {
         Agedge_t *ae = agedge(g, t, h, nullptr, 1);
         if (!ae) continue;
 
-        if (!edge->edgeLabel().isEmpty()) {
-            QByteArray v = edge->edgeLabel().toUtf8(); agset(ae, eLblKey, v.data());
-        }
-        if (edge->edgeColor() != QLatin1String("black")) {
-            QByteArray v = edge->edgeColor().toUtf8(); agset(ae, eClrKey, v.data());
-        }
-        if (edge->edgePenwidth() != 1.0) {
-            QByteArray v = QString::number(edge->edgePenwidth(),'f',2).toLatin1(); agset(ae, ePwKey, v.data());
-        }
-        if (edge->edgeStyle() != QLatin1String("solid")) {
-            QByteArray v = edge->edgeStyle().toUtf8(); agset(ae, eStKey, v.data());
-        }
-        if (edge->arrowhead() != QLatin1String("normal")) {
-            QByteArray v = edge->arrowhead().toUtf8(); agset(ae, eAhKey, v.data());
-        }
-        if (edge->arrowdir() != QLatin1String("forward")) {
-            QByteArray v = edge->arrowdir().toUtf8(); agset(ae, eDirKey, v.data());
-        }
-        if (edge->edgeWeight() != 1.0) {
-            QByteArray v = QString::number(edge->edgeWeight(),'f',2).toLatin1(); agset(ae, eWtKey, v.data());
-        }
-        if (!edge->constraint()) { agset(ae, eCnKey, const_cast<char *>("false")); }
+        { QByteArray v = edge->edgeLabel().toUtf8();                            agset(ae, eLblKey, v.data()); }
+        { QByteArray v = edge->edgeColor().toUtf8();                            agset(ae, eClrKey, v.data()); }
+        { QByteArray v = QString::number(edge->edgePenwidth(),'f',2).toLatin1(); agset(ae, ePwKey,  v.data()); }
+        { QByteArray v = edge->edgeStyle().toUtf8();                            agset(ae, eStKey,  v.data()); }
+        { QByteArray v = edge->arrowhead().toUtf8();                            agset(ae, eAhKey,  v.data()); }
+        { QByteArray v = edge->arrowdir().toUtf8();                             agset(ae, eDirKey, v.data()); }
+        { QByteArray v = QString::number(edge->edgeWeight(),'f',2).toLatin1();  agset(ae, eWtKey,  v.data()); }
+        { QByteArray v = edge->constraint() ? QByteArray("true") : QByteArray("false"); agset(ae, eCnKey, v.data()); }
 
         // lp (edge label position)
         if (edge->labelItem()) {
@@ -1352,7 +1368,7 @@ void GraphCanvas::editNodeProperties(NodeItem *node) {
     setDA(QStringLiteral("group"),      groupEdit->text());
     setDA(QStringLiteral("layer"),      layerEdit->text());
 
-    scheduleWriteBack();
+    flushWriteBack();
 }
 
 void GraphCanvas::editEdgeProperties(EdgeItem *edge) {
@@ -1430,7 +1446,7 @@ void GraphCanvas::editEdgeProperties(EdgeItem *edge) {
     edge->setArrowdir    (dirCombo->currentText());
     edge->setEdgeWeight  (weightSpin->value());
     edge->setConstraint  (constraintCheck->isChecked());
-    scheduleWriteBack();
+    flushWriteBack();
 }
 
 void GraphCanvas::closeEvent(QCloseEvent *event) {
