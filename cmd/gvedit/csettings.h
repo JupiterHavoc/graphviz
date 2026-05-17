@@ -57,7 +57,7 @@ private:
     bool loadRenderers();
     void refreshContent();
     void saveContent();
-    void doPreview(const QString &);
+    void doPreview();
     void setActiveWindow(MdiChild* m);
     bool loadGraph(MdiChild* m);
     bool createLayout();

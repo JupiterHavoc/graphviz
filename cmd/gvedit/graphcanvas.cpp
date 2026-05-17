@@ -448,7 +448,7 @@ void EdgeLabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, Q
     const bool highlighted = isSelected() || (m_edge && m_edge->isSelected());
 
     // Leader line from label center (0,0) to edge midpoint in item coords
-    if (m_edge) {
+    if (m_edge && m_edge->tail() && m_edge->head()) {
         const QLineF edgeLine(
             m_edge->tail()->mapToScene(m_edge->tail()->boundingRect().center()),
             m_edge->head()->mapToScene(m_edge->head()->boundingRect().center()));
@@ -473,8 +473,10 @@ void EdgeLabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, Q
 }
 
 QVariant EdgeLabelItem::itemChange(GraphicsItemChange change, const QVariant &value) {
-    if (change == ItemPositionHasChanged && m_canvas)
-        m_canvas->scheduleWriteBack();
+    if (change == ItemPositionHasChanged) {
+        if (scene()) scene()->update();
+        if (m_canvas) m_canvas->scheduleWriteBack();
+    }
     if (change == ItemSelectedHasChanged && m_edge) {
         const bool sel = value.toBool();
         if (m_edge->isSelected() != sel) m_edge->setSelected(sel);
@@ -706,9 +708,13 @@ GraphCanvas::GraphCanvas(QWidget *parent) : QMainWindow(parent) {
 
 void GraphCanvas::showEvent(QShowEvent *event) {
     QMainWindow::showEvent(event);
+    // loadGraph() always schedules a deferred fitInView; this handles the case
+    // where show() fires *after* loadGraph()'s timer has already executed (e.g.
+    // when the subwindow was hidden and then re-shown without a new loadGraph).
     if (m_firstShow && !m_scene->sceneRect().isEmpty()) {
         m_firstShow = false;
         QTimer::singleShot(0, this, [this]() {
+            m_view->resetTransform();
             m_view->fitInView(m_scene->sceneRect(), Qt::KeepAspectRatio);
         });
     }
@@ -716,6 +722,16 @@ void GraphCanvas::showEvent(QShowEvent *event) {
 
 void GraphCanvas::loadGraph(Agraph_t *g) {
     m_loading = true;
+    // Break EdgeItem ↔ EdgeLabelItem cross-references before clearing the scene.
+    // QGraphicsScene::clear() deletes items in arbitrary order; without this,
+    // an EdgeLabelItem whose m_edge was already deleted will be accessed via
+    // itemChange/paint callbacks during the deletion of the second item → crash.
+    for (EdgeItem *e : std::as_const(m_edgeItems)) {
+        if (EdgeLabelItem *lbl = e->labelItem()) {
+            lbl->detach();          // sets lbl->m_edge = nullptr
+            e->setLabelItem(nullptr);
+        }
+    }
     m_scene->clear();
     m_nodeItems.clear();
     m_edgeItems.clear();
@@ -886,12 +902,15 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
 
     m_loading = false;
 
-    if (isVisible()) {
-        QTimer::singleShot(0, this, [this]() {
-            m_view->fitInView(m_scene->sceneRect(), Qt::KeepAspectRatio);
-            m_firstShow = false;
-        });
-    }
+    // Always rescale the view to fit the new scene content.  The deferred call
+    // lets pending show/resize events settle so the viewport has its final size.
+    // resetTransform() clears any zoom the user may have applied previously so
+    // fitInView always starts from a clean transform.
+    QTimer::singleShot(0, this, [this]() {
+        m_view->resetTransform();
+        m_view->fitInView(m_scene->sceneRect(), Qt::KeepAspectRatio);
+        m_firstShow = false;
+    });
 }
 
 // ── write-back ────────────────────────────────────────────────────────────────

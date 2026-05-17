@@ -27,13 +27,16 @@ public:
     QMdiSubWindow *subWindowRef = nullptr;
 
 public slots:
-    bool open(const QString &fileName);
+    bool loadSVG(const QByteArray &svgData);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
 private:
+    void fitToViewport();
+
     QScrollArea *m_scrollArea;
     QSvgWidget  *m_svgWidget;
+    QByteArray   m_svgData;   // cached SVG bytes — survives temp-file deletion
 };

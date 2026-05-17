@@ -19,7 +19,6 @@
 #include "qfiledialog.h"
 #include "qmessagebox.h"
 #include "string.h"
-#include <QTemporaryFile>
 #include <QtWidgets>
 #include <cgraph/rdr.h>
 #include <cstdlib>
@@ -274,6 +273,7 @@ void CFrmSettings::saveSlot() {
 
 bool CFrmSettings::loadGraph(MdiChild *m) {
   if (graph) {
+    gvFreeLayout(gvc, graph);
     agclose(graph);
     graph = nullptr;
   }
@@ -309,21 +309,13 @@ bool CFrmSettings::createLayout() {
   const QString layout = WIDGET(QComboBox, cbLayout)->currentText();
 
   if (layout != QLatin1String("manual")) {
-    // Warn if any node has a pinned pos (user moved it on canvas)
-    bool hasPinned = false;
+    // Strip any pinned positions so the engine always computes a fresh layout.
+    // This prevents stale or corrupted pos values from inflating the bounding
+    // box and making the canvas scene unreasonably large.
     char posKey[] = "pos";
-    for (Agnode_t *n = agfstnode(G); n && !hasPinned; n = agnxtnode(G, n)) {
+    for (Agnode_t *n = agfstnode(G); n; n = agnxtnode(G, n)) {
       char *pv = agget(n, posKey);
-      if (pv && pv[0] && std::strchr(pv, '!')) hasPinned = true;
-    }
-    if (hasPinned) {
-      const auto ret = QMessageBox::warning(this,
-        tr("Position Override"),
-        tr("The '%1' layout engine will reset manually set node positions.\n"
-           "Click OK to re-render (positions reset) or Cancel to keep them.\n"
-           "Tip: switch to the 'manual' layout to preserve positions.").arg(layout),
-        QMessageBox::Ok | QMessageBox::Cancel);
-      if (ret == QMessageBox::Cancel) { agclose(graph); graph = nullptr; return false; }
+      if (pv && pv[0]) agset(n, posKey, const_cast<char *>(""));
     }
     gvLayout(gvc, G, layout.toUtf8().constData());
   } else {
@@ -333,29 +325,15 @@ bool CFrmSettings::createLayout() {
   return true;
 }
 
-static QString buildTempFile() {
-  QTemporaryFile tempFile;
-  tempFile.setAutoRemove(false);
-  tempFile.open();
-  QString a = tempFile.fileName();
-  return a;
-}
-
-void CFrmSettings::doPreview(const QString &fileName) {
-  if (getActiveWindow()->previewFrm != nullptr) {
-    getActiveWindow()->parentFrm->mdiArea->removeSubWindow(
-        getActiveWindow()->previewFrm->subWindowRef);
-    getActiveWindow()->previewFrm = nullptr;
+void CFrmSettings::doPreview() {
+  // Render SVG in-memory and push directly to the preview widget — no temp files.
+  char *buf = nullptr;
+  size_t len = 0;
+  if (gvRenderData(gvc, graph, "svg", &buf, &len) == 0 && buf && len > 0) {
+    getActiveWindow()->loadPreview(QByteArray(buf, static_cast<qsizetype>(len)));
   }
+  if (buf) gvFreeRenderData(buf);
 
-  if (fileName.isNull() ||
-      !getActiveWindow()->loadPreview(fileName)) { // create SVG preview
-    QString prevFile(buildTempFile() + QStringLiteral(".svg"));
-    gvRenderFilename(gvc, graph, "svg", prevFile.toUtf8().constData());
-    getActiveWindow()->loadPreview(prevFile);
-  }
-
-  // Also populate the interactive canvas with the laid-out graph.
   getActiveWindow()->loadInteractive(graph);
   const QString layout = WIDGET(QComboBox, cbLayout)->currentText();
   if (getActiveWindow()->canvasFrm)
@@ -365,14 +343,12 @@ void CFrmSettings::doPreview(const QString &fileName) {
 bool CFrmSettings::renderLayout() {
   if (!graph)
     return false;
-  QString sfx = WIDGET(QComboBox, cbExtension)->currentText();
-  QString fileName(WIDGET(QLineEdit, leOutput)->text());
+  const QString sfx      = WIDGET(QComboBox, cbExtension)->currentText();
+  const QString rawName  = WIDGET(QLineEdit, leOutput)->text();
 
-  if (fileName.isEmpty() || sfx == QLatin1String("NONE"))
-    doPreview(QString());
-  else {
-    fileName = stripFileExtension(fileName);
-    fileName = fileName + QLatin1Char('.') + sfx;
+  // File output (optional — skipped when extension is NONE or no name given).
+  if (!rawName.isEmpty() && sfx != QLatin1String("NONE")) {
+    QString fileName = stripFileExtension(rawName) + QLatin1Char('.') + sfx;
     if (fileName != activeWindow->outputFile)
       activeWindow->outputFile = fileName;
 
@@ -381,24 +357,20 @@ bool CFrmSettings::renderLayout() {
 #else
     if (!fileName.contains(u'/'))
 #endif
-    { // no directory info => can we create/write the file?
+    {
       QFile outf(fileName);
       if (!outf.open(QIODevice::WriteOnly)) {
-        QString pathName = QDir::homePath();
-        pathName.append(u'/').append(fileName);
-        fileName = QDir::toNativeSeparators(pathName);
-        const QString msg =
-            QStringLiteral("Output written to %1\n").arg(fileName);
-        errorPipe(msg.toLatin1().data());
+        fileName = QDir::toNativeSeparators(QDir::homePath() + u'/' + fileName);
+        errorPipe(QStringLiteral("Output written to %1\n").arg(fileName).toLatin1().data());
       }
     }
 
     if (gvRenderFilename(gvc, graph, sfx.toUtf8().constData(),
                          fileName.toUtf8().constData()))
       return false;
-
-    doPreview(fileName);
   }
+
+  doPreview();  // always render SVG preview via gvRenderData()
   return true;
 }
 
@@ -433,6 +405,11 @@ void CFrmSettings::saveContent() {
 int CFrmSettings::drawGraph() {
   if (createLayout() && renderLayout()) {
     getActiveWindow()->settingsSet = false;
+  }
+  if (graph) {
+    gvFreeLayout(gvc, graph);
+    agclose(graph);
+    graph = nullptr;
   }
   agreseterrors();
 

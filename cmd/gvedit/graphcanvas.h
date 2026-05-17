@@ -106,6 +106,7 @@ public:
     const QString &text() const { return m_text; }
     void setText(const QString &t) { m_text = t; update(); }
     void syncToMidpoint();
+    void detach() { m_edge = nullptr; }
 
     QRectF boundingRect() const override;
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *,

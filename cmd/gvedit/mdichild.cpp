@@ -140,18 +140,17 @@ QString MdiChild::strippedName(const QString &fullFileName) {
   return QFileInfo(fullFileName).fileName();
 }
 
-bool MdiChild::loadPreview(const QString &fileName) {
+bool MdiChild::loadPreview(const QByteArray &svgData) {
   if (previewFrm == nullptr) {
     previewFrm = std::make_unique<ImageViewer>();
     previewFrm->graphWindow = this;
     QMdiSubWindow *s = parentFrm->mdiArea->addSubWindow(previewFrm.get());
-
     s->resize(600, 400);
     s->move(parentFrm->mdiArea->subWindowList().count() * 5,
             parentFrm->mdiArea->subWindowList().count() * 5);
     previewFrm->subWindowRef = s;
   }
-  bool rv = previewFrm->open(fileName);
+  bool rv = previewFrm->loadSVG(svgData);
   if (rv)
     previewFrm->show();
   return rv;

@@ -39,7 +39,7 @@ public:
     std::unique_ptr<ImageViewer> previewFrm;
     std::unique_ptr<GraphCanvas> canvasFrm;
     CMainWindow* parentFrm;
-    bool loadPreview(const QString &fileName);
+    bool loadPreview(const QByteArray &svgData);
     void loadInteractive(Agraph_t *g);
     bool firstTime();
     bool settingsSet;

@@ -15,6 +15,7 @@
 #include <QCloseEvent>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QTimer>
 #include <QtSvg/QSvgRenderer>
 #include <QtSvgWidgets/QSvgWidget>
 #include <QtWidgets>
@@ -36,28 +37,35 @@ ImageViewer::ImageViewer()
     resize(800, 600);
 }
 
-bool ImageViewer::open(const QString &fileName)
+bool ImageViewer::loadSVG(const QByteArray &svgData)
 {
-    if (fileName.isEmpty()) return false;
-    QFile f(fileName);
-    if (!f.exists()) return false;
-    m_svgWidget->load(fileName);
-    if (!m_svgWidget->renderer()->isValid()) return false;
-
-    const QSize def = m_svgWidget->renderer()->defaultSize();
-    m_svgWidget->resize(def);
+    if (svgData.isEmpty()) return false;
+    m_svgData = svgData;
+    m_svgWidget->load(m_svgData);
+    if (!m_svgWidget->renderer()->isValid()) { m_svgData.clear(); return false; }
+    QTimer::singleShot(0, this, [this]() { fitToViewport(); });
     return true;
+}
+
+void ImageViewer::fitToViewport()
+{
+    // Reload from cached bytes if the renderer somehow lost its content.
+    if (!m_svgWidget->renderer()->isValid()) {
+        if (m_svgData.isEmpty()) return;
+        m_svgWidget->load(m_svgData);
+        if (!m_svgWidget->renderer()->isValid()) return;
+    }
+    const QSize avail = m_scrollArea->viewport()->size();
+    const QSize def   = m_svgWidget->renderer()->defaultSize();
+    if (avail.width() <= 0 || avail.height() <= 0 || def.isEmpty()) return;
+    m_svgWidget->resize(def.scaled(avail, Qt::KeepAspectRatio));
+    m_svgWidget->update();
 }
 
 void ImageViewer::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
-    if (m_svgWidget->renderer()->isValid()) {
-        const QSize avail = m_scrollArea->viewport()->size();
-        const QSize def   = m_svgWidget->renderer()->defaultSize();
-        const QSize scaled = def.scaled(avail, Qt::KeepAspectRatio);
-        m_svgWidget->resize(scaled);
-    }
+    fitToViewport();
 }
 
 void ImageViewer::closeEvent(QCloseEvent *event)
