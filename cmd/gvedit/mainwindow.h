@@ -17,6 +17,7 @@ terms of the BSD
 #pragma once
 
 #include "ui_settings.h"
+#include <QLabel>
 #include <QMainWindow>
 #include <QTextStream>
 #include <vector>
@@ -101,6 +102,7 @@ private:
   QAction *layoutAct;
 
   CFrmSettings *frmSettings;
+  QLabel       *m_layoutStatusLabel = nullptr;
   // menus
   QMenu *mFile;
   QMenu *mEdit;

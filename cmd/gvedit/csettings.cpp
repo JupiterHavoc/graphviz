@@ -357,6 +357,9 @@ void CFrmSettings::doPreview(const QString &fileName) {
 
   // Also populate the interactive canvas with the laid-out graph.
   getActiveWindow()->loadInteractive(graph);
+  const QString layout = WIDGET(QComboBox, cbLayout)->currentText();
+  if (getActiveWindow()->canvasFrm)
+    getActiveWindow()->canvasFrm->setLayoutIndicator(layout);
 }
 
 bool CFrmSettings::renderLayout() {

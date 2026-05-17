@@ -12,6 +12,7 @@
 
 #include <QGraphicsItem>
 #include <QGraphicsView>
+#include <QLabel>
 #include <QMainWindow>
 #include <QMap>
 #include <QString>
@@ -207,6 +208,7 @@ public:
     void scheduleWriteBack();
     void writeBack();
     void flushWriteBack();
+    void setLayoutIndicator(const QString &name);
 
     void createNodeAt(const QPointF &scenePos);
     void deleteNode(NodeItem *node);
@@ -259,6 +261,7 @@ private:
     bool       m_firstShow  = true;
     int        m_nodeCounter  = 0;
     NodeItem  *m_connectingFrom = nullptr;
+    QLabel    *m_layoutLabel    = nullptr;
 
     friend class CanvasView;
 };

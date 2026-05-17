@@ -138,6 +138,11 @@ CMainWindow::CMainWindow(const QStringList &files) {
   QComboBox *cb =
       frmSettings->findChild<QComboBox *>(QStringLiteral("cbLayout"));
   dfltLayoutIdx = LoadPlugins(*cb, frmSettings->gvc, "layout", {QStringLiteral("manual")}, "dot");
+  m_layoutStatusLabel = new QLabel(tr("Layout: ") + cb->currentText(), this);
+  statusBar()->addPermanentWidget(m_layoutStatusLabel);
+  connect(cb, &QComboBox::currentTextChanged, this, [this](const QString &text) {
+    if (m_layoutStatusLabel) m_layoutStatusLabel->setText(tr("Layout: ") + text);
+  });
   cb = frmSettings->findChild<QComboBox *>(QStringLiteral("cbExtension"));
   dfltRenderIdx = LoadPlugins(*cb, frmSettings->gvc, "device", xtra, "png");
   statusBar()->showMessage(tr("Ready"));

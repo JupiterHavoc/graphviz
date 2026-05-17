@@ -658,6 +658,9 @@ GraphCanvas::GraphCanvas(QWidget *parent) : QMainWindow(parent) {
     m_writeTimer->setSingleShot(true);
     connect(m_writeTimer, &QTimer::timeout, this, &GraphCanvas::writeBack);
 
+    m_layoutLabel = new QLabel(tr("Layout: —"), this);
+    statusBar()->addPermanentWidget(m_layoutLabel);
+
     setWindowTitle(tr("Interactive Canvas"));
     setWindowIcon(QIcon(QStringLiteral(":/images/icon.png")));
     resize(640, 480);
@@ -857,6 +860,10 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
 
 void GraphCanvas::scheduleWriteBack() { m_writeTimer->start(150); }
 void GraphCanvas::flushWriteBack()    { m_writeTimer->stop(); writeBack(); }
+void GraphCanvas::setLayoutIndicator(const QString &name) {
+    if (m_layoutLabel)
+        m_layoutLabel->setText(tr("Layout: ") + name);
+}
 
 void GraphCanvas::writeBack() {
     if (!graphWindow) return;

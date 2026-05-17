@@ -189,6 +189,10 @@ void MdiChild::onRequestManualLayout() {
       QMessageBox::Yes | QMessageBox::No);
   if (ret == QMessageBox::Yes) {
     const int idx = cb->findText(QStringLiteral("manual"));
-    if (idx >= 0) cb->setCurrentIndex(idx);
+    if (idx >= 0) {
+      cb->setCurrentIndex(idx);
+      layoutIdx = idx;
+      if (canvasFrm) canvasFrm->setLayoutIndicator(QStringLiteral("manual"));
+    }
   }
 }
