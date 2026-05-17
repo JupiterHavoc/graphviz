@@ -33,6 +33,7 @@ if(WITH_GVEDIT)
     mainwindow.cpp
     mdi.qrc
     mdichild.cpp
+    ../../cmd/dot/dot_builtins.cpp
   )
 
   set_target_properties(gvedit PROPERTIES
@@ -66,6 +67,14 @@ if(WITH_GVEDIT)
     cdt
     cgraph
     gvc
+    gvplugin_core
+    gvplugin_dot_layout
+    gvplugin_neato_layout
+    gvplugin_gd
+    gvplugin_pango
+    gvplugin_kitty
+    gvplugin_vt
+    gvplugin_webp
     util
   )
 

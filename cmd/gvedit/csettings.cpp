@@ -114,8 +114,10 @@ QString stripFileExtension(const QString &fileName) {
   return fileName.left(fileName.lastIndexOf(u'.', fileName.size() - 1));
 }
 
+extern "C" lt_symlist_t lt_preloaded_symbols[];
+
 CFrmSettings::CFrmSettings() {
-  this->gvc = gvContext();
+  this->gvc = gvContextPlugins(lt_preloaded_symbols, DEMAND_LOADING);
   Ui_Dialog tempDia;
   tempDia.setupUi(this);
   graph = nullptr;
