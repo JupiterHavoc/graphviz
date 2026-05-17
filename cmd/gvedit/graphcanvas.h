@@ -11,7 +11,7 @@
 #pragma once
 
 #include <QGraphicsItem>
-#include <QGraphicsLineItem>
+#include <QGraphicsView>
 #include <QMainWindow>
 #include <QMap>
 #include <QString>
@@ -20,50 +20,85 @@
 #include <gvc/gvc.h>
 
 class EdgeItem;
+class GraphCanvas;
 class MdiChild;
 class QGraphicsScene;
-class QGraphicsView;
 class QMdiSubWindow;
 
-// One graph node rendered as a draggable rounded rectangle.
+// One graph node rendered as a draggable shape.
 class NodeItem : public QGraphicsItem {
 public:
     NodeItem(const QString &name, const QString &label,
-             qreal width, qreal height, QGraphicsItem *parent = nullptr);
+             qreal width, qreal height, const QString &shape,
+             GraphCanvas *canvas, QGraphicsItem *parent = nullptr);
 
-    const QString &name() const { return m_name; }
+    const QString &name()      const { return m_name;  }
+    const QString &label()     const { return m_label; }
+    const QString &nodeShape() const { return m_shape; }
+    void setLabel(const QString &l) { m_label = l; update(); }
+
     void addEdge(EdgeItem *edge);
+    void removeEdge(EdgeItem *edge);
+    const QVector<EdgeItem *> &edges() const { return m_edges; }
 
     QRectF boundingRect() const override;
-    void paint(QPainter *painter, const QStyleOptionGraphicsItem *option,
-               QWidget *widget) override;
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *,
+               QWidget *) override;
 
 protected:
     QVariant itemChange(GraphicsItemChange change, const QVariant &value) override;
+    void mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event) override;
+    void contextMenuEvent(QGraphicsSceneContextMenuEvent *event) override;
 
 private:
-    QString m_name;
-    QString m_label;
-    qreal m_width;
-    qreal m_height;
+    QString      m_name;
+    QString      m_label;
+    QString      m_shape;
+    qreal        m_width;
+    qreal        m_height;
     QVector<EdgeItem *> m_edges;
+    GraphCanvas *m_canvas;
 };
 
-// Straight-line edge with arrowhead between two NodeItems; updates when nodes move.
+// Straight-line edge with arrowhead; updates position when nodes move.
 class EdgeItem : public QGraphicsItem {
 public:
-    EdgeItem(NodeItem *tail, NodeItem *head, QGraphicsItem *parent = nullptr);
+    EdgeItem(NodeItem *tail, NodeItem *head,
+             GraphCanvas *canvas, QGraphicsItem *parent = nullptr);
     void updatePos();
 
-    QRectF boundingRect() const override;
-    void paint(QPainter *painter, const QStyleOptionGraphicsItem *option,
-               QWidget *widget) override;
+    NodeItem *tail() const { return m_tail; }
+    NodeItem *head() const { return m_head; }
+
+    QRectF       boundingRect() const override;
+    QPainterPath shape()        const override;
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *,
+               QWidget *) override;
+
+protected:
+    void contextMenuEvent(QGraphicsSceneContextMenuEvent *event) override;
 
 private:
-    NodeItem *m_tail;
-    NodeItem *m_head;
-    QLineF m_line;
+    NodeItem    *m_tail;
+    NodeItem    *m_head;
+    GraphCanvas *m_canvas;
+    QLineF       m_line;
     static constexpr double kArrowSize = 10.0;
+};
+
+// Custom view that handles canvas-level mouse/keyboard events.
+class CanvasView : public QGraphicsView {
+    Q_OBJECT
+public:
+    explicit CanvasView(QGraphicsScene *scene, GraphCanvas *canvas,
+                        QWidget *parent = nullptr);
+protected:
+    void mousePressEvent(QMouseEvent *event)        override;
+    void mouseReleaseEvent(QMouseEvent *event)      override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
+    void keyPressEvent(QKeyEvent *event)            override;
+private:
+    GraphCanvas *m_canvas;
 };
 
 // Interactive canvas window.  Call loadGraph() after a successful gvLayout().
@@ -72,27 +107,54 @@ class GraphCanvas : public QMainWindow {
 public:
     explicit GraphCanvas(QWidget *parent = nullptr);
 
-    // Reads node positions from the laid-out graph and populates the scene.
     void loadGraph(Agraph_t *g);
 
-    MdiChild *graphWindow = nullptr;
+    // Called by nodes/view to trigger deferred write-back.
+    void scheduleWriteBack();
+    // Immediately regenerate DOT from scene and emit dotUpdated.
+    void writeBack();
+
+    // Structural operations
+    void createNodeAt(const QPointF &scenePos);
+    void deleteNode(NodeItem *node);
+    void startConnecting(NodeItem *from);
+    void cancelConnecting();
+    void completeEdge(NodeItem *to);
+    void deleteEdge(EdgeItem *edge);
+    void editNodeLabel(NodeItem *node);
+    void editNodePosition(NodeItem *node);
+
+    bool    snapEnabled() const { return m_snapEnabled; }
+    int     gridSize()    const { return m_gridSize;    }
+    QPointF snapToGrid(const QPointF &pos) const;
+
+    MdiChild      *graphWindow = nullptr;
     QMdiSubWindow *subWindowRef = nullptr;
 
 signals:
-    // Emitted by "Sync to Editor": carries updated DOT text with pos="x,y!" on each node.
     void dotUpdated(const QString &dot);
-
-private slots:
-    void syncToEditor();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void showEvent(QShowEvent  *event)  override;
 
 private:
     QGraphicsScene *m_scene;
-    QGraphicsView *m_view;
+    CanvasView     *m_view;
     QMap<QString, NodeItem *> m_nodeItems;
-    QString m_originalDot; // DOT snapshot captured at load time, used for write-back
-    double m_bbLLx = 0.0; // Graphviz bounding-box lower-left x (points)
-    double m_bbURy = 0.0; // Graphviz bounding-box upper-right y (points)
+    QVector<EdgeItem *>       m_edgeItems;
+
+    QString    m_originalDot;
+    QString    m_graphName  = QStringLiteral("G");
+    Agdesc_t   m_graphDesc  = Agdirected;
+    double     m_bbLLx      = 0.0;
+    double     m_bbURy      = 0.0;
+    bool       m_snapEnabled = false;
+    int        m_gridSize   = 20;
+    bool       m_firstShow  = true;
+    bool       m_writePending = false;
+    int        m_nodeCounter  = 0;
+    NodeItem  *m_connectingFrom = nullptr;
+
+    friend class CanvasView;
 };
