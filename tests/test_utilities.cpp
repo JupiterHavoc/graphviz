@@ -213,7 +213,7 @@ void write_to_file(const std::filesystem::path &directory,
   std::ofstream outfile{test_artifacts_path};
   if (!outfile.is_open()) {
     throw std::runtime_error{std::format("Could not create output file \"{}\"",
-                                         test_artifacts_path.native())};
+                                         test_artifacts_path.string())};
   }
   outfile << text;
 }

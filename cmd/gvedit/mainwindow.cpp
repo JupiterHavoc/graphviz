@@ -11,6 +11,7 @@
 #include "config.h"
 
 #include "csettings.h"
+#include "graphcanvas.h"
 #include "mainwindow.h"
 #include "mdichild.h"
 #include <QStringList>
@@ -555,11 +556,15 @@ void CMainWindow::writeSettings() {
 
 MdiChild *CMainWindow::activeMdiChild() {
   if (QMdiSubWindow *activeSubWindow = mdiArea->activeSubWindow()) {
-    if (activeSubWindow->widget()->inherits("MdiChild"))
-      return qobject_cast<MdiChild *>(activeSubWindow->widget());
-    return qobject_cast<ImageViewer *>(activeSubWindow->widget())->graphWindow;
+    QWidget *w = activeSubWindow->widget();
+    if (w->inherits("MdiChild"))
+      return qobject_cast<MdiChild *>(w);
+    if (auto *gc = qobject_cast<GraphCanvas *>(w))
+      return gc->graphWindow;
+    if (auto *iv = qobject_cast<ImageViewer *>(w))
+      return iv->graphWindow;
   }
-  return 0;
+  return nullptr;
 }
 
 QMdiSubWindow *CMainWindow::findMdiChild(const QString &fileName) {

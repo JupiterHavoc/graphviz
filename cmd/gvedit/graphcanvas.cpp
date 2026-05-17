@@ -14,6 +14,7 @@
 
 #include <QCloseEvent>
 #include <QDir>
+#include <QTimer>
 #include <QFile>
 #include <QGraphicsScene>
 #include <QGraphicsView>
@@ -269,9 +270,11 @@ void GraphCanvas::closeEvent(QCloseEvent *event) {
     event->accept();
     if (!graphWindow)
         return;
-    // Remove from the MDI area before the unique_ptr destructor fires so Qt
-    // never holds a dangling child-widget pointer inside the sub-window.
     if (subWindowRef)
         graphWindow->parentFrm->mdiArea->removeSubWindow(subWindowRef);
-    graphWindow->canvasFrm = nullptr; // destroys *this — nothing after this line
+    MdiChild *gw = graphWindow;
+    graphWindow = nullptr; // prevent re-entry
+    // Defer the unique_ptr reset: canvasFrm = nullptr destroys *this, so it
+    // must not happen until after Qt finishes unwinding this close event.
+    QTimer::singleShot(0, [gw]() { gw->canvasFrm = nullptr; });
 }
