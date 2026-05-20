@@ -173,6 +173,14 @@ bool MdiChild::loadPreview(const QByteArray &svgData) {
   return rv;
 }
 
+void MdiChild::onDotUpdated(const QString &dot) {
+  // QTextEdit::setPlainText() resets document()->modified to false, so we
+  // must re-assert the modified flag after the call.
+  setPlainText(dot);
+  document()->setModified(true);
+  setWindowModified(true);
+}
+
 void MdiChild::loadInteractive(Agraph_t *g) {
   if (canvasFrm == nullptr) {
     canvasFrm = std::make_unique<GraphCanvas>();
@@ -183,7 +191,7 @@ void MdiChild::loadInteractive(Agraph_t *g) {
             parentFrm->mdiArea->subWindowList().count() * 5);
     canvasFrm->subWindowRef = s;
     connect(canvasFrm.get(), &GraphCanvas::dotUpdated,
-            this, &MdiChild::setPlainText);
+            this, &MdiChild::onDotUpdated);
     connect(canvasFrm.get(), &GraphCanvas::requestManualLayout,
             this, &MdiChild::onRequestManualLayout);
   }

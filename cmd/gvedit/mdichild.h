@@ -48,6 +48,7 @@ protected:
 
 private slots:
     void documentWasModified();
+    void onDotUpdated(const QString &dot);
     void onRequestManualLayout();
 
 private:
