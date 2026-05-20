@@ -34,6 +34,11 @@
 - **GVC context cleanup** — gvFreeLayout() called before agclose() in all paths.
 - **Re-entrancy guard** — m_rendering flag in drawGraph() prevents concurrent calls.
 - **DPI=96** — set on graph before gvLayout so SVG viewBox matches screen resolution.
+  Confirmed: preview and canvas both render at correct scale.
+- **Write-back coordinate stability** — dragging a node then pressing F5 three times
+  with manual/nop2 produces no position drift. Confirmed stable.
+- **No white screen on repeated F5** — gvFreeLayout() ordering and m_rendering guard
+  confirmed working across three successive renders.
 - **Standalone DLL bundle** — all MSYS2 transitive DLL deps copied next to
   gvedit.exe; runs without MSYS2 on PATH.
 - **Remembered file dialog folder** — last-used dir saved in QSettings; defaults
@@ -45,19 +50,24 @@
 
 ## What is broken / unverified
 
-### 1. Scale/DPI — unconfirmed
-DPI=96 fix was applied but visual result not yet confirmed by user. Check that
-the SVG preview and canvas sizes look correct for a known graph.
+No confirmed bugs at this time. Known gaps and deferred features below.
 
-### 2. Write-back coordinate correctness — unverified
-The sanity-check guards (reject >10000 pts, reset corrupt bounding box) prevent
-cascading corruption, but the underlying transform correctness after nop2 has
-not been visually confirmed. Need to: drag a node, save, reload, check pos= values
-are stable across multiple F5 cycles.
+---
 
-### 3. White screen on second F5 — status unknown
-The gvFreeLayout fix was applied and the re-entrancy guard added. Not yet
-confirmed fixed since user hasn't tested repeated F5 with the new build.
+## Deferred / not yet implemented
+
+### A. record/Mrecord vertical sub-cell layout
+Horizontal field splitting (`{A | B | C}`) works. Nested braces that flip to
+vertical orientation (`{A | {B | C} | D}`) strip the inner braces to plain text
+rather than rendering vertically stacked sub-cells.
+
+### B. Canvas new-node / new-edge creation UI
+File > New creates an empty MdiChild but there is no point-and-click UI to add
+nodes or edges. Users must write DOT text first and press F5.
+
+### C. Canvas undo/redo
+Node drags and property changes have no undo stack on the canvas. QTextEdit undo
+in the editor panel is the only available undo.
 
 ---
 
@@ -99,4 +109,4 @@ CFrmSettings::drawGraph()
 | `cmd/gvedit/mdichild.h` | onDotUpdated slot declaration |
 
 ## Git
-Last commit: `e4bbd947f` — "gvedit: fix auto-save — canvas changes must not write to disk"
+Last commit: `e71fbae26` — "gvedit: remove diagnostic logging, update STATUS.md"
