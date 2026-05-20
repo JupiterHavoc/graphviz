@@ -22,7 +22,9 @@
 #include <QtWidgets>
 #include <cgraph/rdr.h>
 #include <cstdlib>
+#include <QDateTime>
 #include <qfile.h>
+#include <QTextStream>
 #include <string>
 #include <util/gv_find_me.h>
 #include <util/path.h>
@@ -283,20 +285,6 @@ bool CFrmSettings::loadGraph(MdiChild *m) {
   graphData.append(m->toPlainText());
   setActiveWindow(m);
 
-  // Auto-detect pinned positions: if the graph has pos="...!" attrs, switch the
-  // layout dropdown (and the MdiChild's saved index) to "manual" so nop2 is used
-  // and positions are preserved rather than being discarded by a computed engine.
-  const bool hasPinned = graphData.contains(QStringLiteral("pos="))
-                      && graphData.contains(QStringLiteral("!\""));
-  QComboBox *cb = WIDGET(QComboBox, cbLayout);
-  if (hasPinned && cb && cb->currentText() != QStringLiteral("manual")) {
-    const int idx = cb->findText(QStringLiteral("manual"));
-    if (idx >= 0) {
-      cb->setCurrentIndex(idx);
-      m->layoutIdx = idx;
-    }
-  }
-
   return true;
 }
 
@@ -361,18 +349,34 @@ bool CFrmSettings::createLayout() {
 void CFrmSettings::doPreview() {
   if (!graph || !gvc) return;
 
-  // --- diagnostic log ---
+  static int s_renderCount = 0;
+  ++s_renderCount;
+
+  const QString engine   = WIDGET(QComboBox, cbLayout)->currentText();
+  const QString ts       = QDateTime::currentDateTime().toString(Qt::ISODate);
+  const boxf    bb       = GD_bb(graph);
+  char *dpiVal = agget(graph, const_cast<char *>("dpi"));
+
+  // --- render log: header ---
+  auto renderLog = [&](const QString &line) {
+    QFile f(QStringLiteral("C:/Temp/gvedit_render.log"));
+    if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+      QTextStream(&f) << line << "\n";
+  };
+
+  renderLog(QStringLiteral("\n=== doPreview() #%1 at %2 ===").arg(s_renderCount).arg(ts));
+  renderLog(QStringLiteral("  engine (cbLayout): \"%1\"").arg(engine));
+  renderLog(QStringLiteral("  dpi attr on graph: %1").arg(dpiVal ? dpiVal : "(null)"));
+  renderLog(QStringLiteral("  GD_bb raw: LL=(%1,%2)  UR=(%3,%4)")
+      .arg(bb.LL.x).arg(bb.LL.y).arg(bb.UR.x).arg(bb.UR.y));
+
+  MdiChild *win = getActiveWindow();
   {
-    QFile dbg(QStringLiteral("C:/Temp/gvedit_debug.log"));
-    if (dbg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-      QTextStream s(&dbg);
-      s << "=== doPreview() ===\n";
-      char *dpiVal = agget(graph, const_cast<char *>("dpi"));
-      s << "  dpi attr on graph: " << (dpiVal ? dpiVal : "(null)") << "\n";
-      boxf bb = GD_bb(graph);
-      s << "  GD_bb: LL=(" << bb.LL.x << "," << bb.LL.y
-        << ")  UR=(" << bb.UR.x << "," << bb.UR.y << ")\n";
-    }
+    ImageViewer *iv = win ? win->previewFrm.get() : nullptr;
+    if (iv)
+      renderLog(QStringLiteral("  ImageViewer size BEFORE loadSVG: %1x%2").arg(iv->width()).arg(iv->height()));
+    else
+      renderLog(QStringLiteral("  ImageViewer: not yet created"));
   }
 
   // Render SVG in-memory and push directly to the preview widget — no temp files.
@@ -384,29 +388,50 @@ void CFrmSettings::doPreview() {
     if (svgDbg.open(QIODevice::WriteOnly | QIODevice::Truncate))
       svgDbg.write(buf, static_cast<qsizetype>(len));
 
-    QFile dbg(QStringLiteral("C:/Temp/gvedit_debug.log"));
-    if (dbg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-      QTextStream s(&dbg);
-      s << "  gvRenderData: len=" << len << "\n";
-      s << "  SVG header (first 400 chars):\n"
-        << QString::fromLatin1(buf, qMin((int)len, 400)) << "\n";
+    // Extract viewBox from SVG header
+    const QString svgHead = QString::fromLatin1(buf, qMin((size_t)800, len));
+    {
+      const int vbIdx = svgHead.indexOf(QStringLiteral("viewBox=\""));
+      QString viewBox = QStringLiteral("(not found)");
+      if (vbIdx >= 0) {
+        const int start = vbIdx + 9;
+        const int end   = svgHead.indexOf(u'"', start);
+        if (end > start) viewBox = svgHead.mid(start, end - start);
+      }
+      renderLog(QStringLiteral("  gvRenderData: len=%1").arg(len));
+      renderLog(QStringLiteral("  SVG viewBox: \"%1\"").arg(viewBox));
+
+      // Also log width= and height= attributes from the SVG root element
+      const int wIdx = svgHead.indexOf(QStringLiteral(" width=\""));
+      const int hIdx = svgHead.indexOf(QStringLiteral(" height=\""));
+      if (wIdx >= 0) {
+        const int s2 = wIdx + 8, e2 = svgHead.indexOf(u'"', s2);
+        if (e2 > s2) renderLog(QStringLiteral("  SVG width attr: \"%1\"").arg(svgHead.mid(s2, e2-s2)));
+      }
+      if (hIdx >= 0) {
+        const int s2 = hIdx + 9, e2 = svgHead.indexOf(u'"', s2);
+        if (e2 > s2) renderLog(QStringLiteral("  SVG height attr: \"%1\"").arg(svgHead.mid(s2, e2-s2)));
+      }
     }
 
-    getActiveWindow()->loadPreview(QByteArray(buf, static_cast<qsizetype>(len)));
-  } else {
-    QFile dbg(QStringLiteral("C:/Temp/gvedit_debug.log"));
-    if (dbg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-      QTextStream s(&dbg);
-      s << "  gvRenderData returned empty! buf=" << (void*)buf << " len=" << len << "\n";
+    win->loadPreview(QByteArray(buf, static_cast<qsizetype>(len)));
+
+    {
+      ImageViewer *iv = win->previewFrm.get();
+      if (iv)
+        renderLog(QStringLiteral("  ImageViewer size AFTER  loadSVG: %1x%2").arg(iv->width()).arg(iv->height()));
     }
+  } else {
+    renderLog(QStringLiteral("  gvRenderData returned EMPTY! buf=%1 len=%2")
+        .arg(reinterpret_cast<quintptr>(buf)).arg(static_cast<quint64>(len)));
     qWarning("doPreview: gvRenderData returned empty SVG (buf=%p len=%zu)", buf, len);
   }
   if (buf) gvFreeRenderData(buf);
 
-  getActiveWindow()->loadInteractive(graph);
+  win->loadInteractive(graph);
   const QString layout = WIDGET(QComboBox, cbLayout)->currentText();
-  if (getActiveWindow()->canvasFrm)
-    getActiveWindow()->canvasFrm->setLayoutIndicator(layout);
+  if (win->canvasFrm)
+    win->canvasFrm->setLayoutIndicator(layout);
 }
 
 bool CFrmSettings::renderLayout() {
@@ -474,14 +499,16 @@ void CFrmSettings::saveContent() {
 int CFrmSettings::drawGraph() {
   if (m_rendering) return QDialog::Rejected;
 
-  // Warn when switching away from pinned manual positions to a computed engine.
+  // Warn only when the user has actually dragged nodes in this session and is
+  // switching away from manual — not when the file merely has pre-existing pos=.
   const QString chosenLayout = WIDGET(QComboBox, cbLayout)->currentText();
-  if (chosenLayout != QLatin1String("manual")
-      && graphData.contains(QStringLiteral("pos="))
-      && graphData.contains(QStringLiteral("!\""))) {
+  MdiChild *activeWin = getActiveWindow();
+  const bool userMovedNode = activeWin && activeWin->canvasFrm
+                             && activeWin->canvasFrm->m_userMovedNode;
+  if (chosenLayout != QLatin1String("manual") && userMovedNode) {
     if (QMessageBox::warning(this,
             tr("Recalculate Layout?"),
-            tr("The graph has manually-placed nodes (pinned positions).\n"
+            tr("You have manually placed nodes this session.\n"
                "Switching to \"%1\" will recalculate all positions and discard them.\n\n"
                "Continue?").arg(chosenLayout),
             QMessageBox::Yes | QMessageBox::No,

@@ -20,8 +20,10 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QTextStream>
 #include <QFormLayout>
 #include <QGraphicsScene>
 #include <QGraphicsView>
@@ -132,6 +134,32 @@ static QWidget *makeColorWidget(const QString &initial, QWidget *parent,
     return w;
 }
 
+static QStringList parseRecordLabel(const QString &rawLabel) {
+    QString s = rawLabel.trimmed();
+    if (s.startsWith(u'{') && s.endsWith(u'}'))
+        s = s.mid(1, s.length() - 2).trimmed();
+    QStringList result;
+    int depth = 0, start = 0;
+    for (int i = 0; i < s.length(); ++i) {
+        if (s[i] == u'{') ++depth;
+        else if (s[i] == u'}') --depth;
+        else if (s[i] == u'|' && depth == 0) {
+            result << s.mid(start, i - start).trimmed();
+            start = i + 1;
+        }
+    }
+    result << s.mid(start).trimmed();
+    for (QString &f : result) {
+        if (f.startsWith(u'<')) {
+            int gt = f.indexOf(u'>');
+            if (gt >= 0) f = f.mid(gt + 1).trimmed();
+        }
+        if (f.startsWith(u'{') && f.endsWith(u'}'))
+            f = f.mid(1, f.length() - 2).trimmed();
+    }
+    return result;
+}
+
 // ── NodeItem ──────────────────────────────────────────────────────────────────
 
 NodeItem::NodeItem(const QString &name, const QString &label,
@@ -177,6 +205,34 @@ void NodeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidge
 
     const QRectF  r = boundingRect();
     const QString s = nodeShape().toLower();
+
+    // Record/Mrecord: subdivided label layout — handle entirely and return early
+    if (s == QLatin1String("record") || s == QLatin1String("mrecord")) {
+        const bool rounded = (s == QLatin1String("mrecord"));
+        QFont font;
+        if (!m_fontname.isEmpty()) font.setFamily(m_fontname);
+        font.setPointSizeF(m_fontsize > 0 ? m_fontsize : 14.0);
+        QColor fc = parseColor(m_fontcolor);
+        if (!fc.isValid()) fc = Qt::black;
+        if (rounded) painter->drawRoundedRect(r, 6, 6);
+        else         painter->drawRect(r);
+        const QStringList fields = parseRecordLabel(m_label);
+        if (fields.size() > 1) {
+            const qreal fw = r.width() / fields.size();
+            painter->setPen(pen);
+            for (int i = 1; i < fields.size(); ++i)
+                painter->drawLine(QPointF(r.left()+i*fw, r.top()), QPointF(r.left()+i*fw, r.bottom()));
+            painter->setPen(fc);
+            painter->setFont(font);
+            for (int i = 0; i < fields.size(); ++i)
+                painter->drawText(QRectF(r.left()+i*fw, r.top(), fw, r.height()), Qt::AlignCenter, fields[i]);
+        } else {
+            painter->setPen(fc);
+            painter->setFont(font);
+            painter->drawText(r, Qt::AlignCenter | Qt::TextWordWrap, m_label);
+        }
+        return;
+    }
 
     // Draw shape (same set as before, plus rounded variant)
     auto drawShape = [&](const QRectF &rc) {
@@ -375,7 +431,8 @@ QVariant NodeItem::itemChange(GraphicsItemChange change, const QVariant &value) 
             if (e->labelItem()) e->labelItem()->syncToMidpoint();
         }
         if (m_canvas && !m_canvas->m_loading && !m_canvas->m_userHasMoved) {
-            m_canvas->m_userHasMoved = true;
+            m_canvas->m_userHasMoved  = true;
+            m_canvas->m_userMovedNode = true;
             GraphCanvas *c = m_canvas;
             QTimer::singleShot(800, c, [c]() { emit c->requestManualLayout(); });
         }
@@ -791,6 +848,21 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
     }
     m_scene->setSceneRect(-10.0, -10.0, (bb.UR.x - bb.LL.x)+20.0, (bb.UR.y - bb.LL.y)+20.0);
 
+    // --- loadGraph diagnostic log ---
+    static int s_lgCount = 0;
+    ++s_lgCount;
+    {
+        QFile lg(QStringLiteral("C:/Temp/gvedit_loadgraph.log"));
+        if (lg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+            QTextStream ls(&lg);
+            ls << "\n=== loadGraph() #" << s_lgCount << " at "
+               << QDateTime::currentDateTime().toString(Qt::ISODate) << " ===\n";
+            ls << "  GD_bb raw:  LL=(" << bb.LL.x << "," << bb.LL.y
+               << ")  UR=(" << bb.UR.x << "," << bb.UR.y << ")\n";
+            ls << "  m_bbLLx=" << m_bbLLx << "  m_bbURy=" << m_bbURy << "\n";
+        }
+    }
+
     // --- Nodes ---
     // Keys we handle explicitly (not put in dotAttrs)
     static const QSet<QString> kExplicit = {
@@ -808,6 +880,20 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
         const double sx = coord.x - bb.LL.x - w/2.0;
         const double sy = bb.UR.y - coord.y  - h/2.0;
         const QString nodeName = QString::fromUtf8(agnameof(n));
+
+        // --- per-node diagnostic log ---
+        {
+            QFile lg(QStringLiteral("C:/Temp/gvedit_loadgraph.log"));
+            if (lg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+                QTextStream ls(&lg);
+                ls << "  node \"" << nodeName << "\":"
+                   << "  coord=(" << coord.x << "," << coord.y << ")"
+                   << "  ND_width=" << ND_width(n) << "in"
+                   << "  ND_height=" << ND_height(n) << "in"
+                   << "  w_pts=" << w << "  h_pts=" << h
+                   << "  scene=(" << sx << "," << sy << ")\n";
+            }
+        }
 
         char labelKey[] = "label";
         char shapeKey[] = "shape";
@@ -982,8 +1068,6 @@ void GraphCanvas::writeBack() {
     char fsKey[]          = "fontsize";  char fsDef[]          = "";
     char stKey[]          = "style";     char stDef[]          = "";
     char periKey[]        = "peripheries"; char periDef[]      = "";
-    char widthKey[]       = "width";     char widthDef[]       = "";
-    char heightKey[]      = "height";    char heightDef[]      = "";
     agattr(g, AGNODE, posKey,   posDef);
     agattr(g, AGNODE, lblKey,   lblDef);
     agattr(g, AGNODE, shpKey,   shpDef);
@@ -994,8 +1078,6 @@ void GraphCanvas::writeBack() {
     agattr(g, AGNODE, fsKey,    fsDef);
     agattr(g, AGNODE, stKey,    stDef);
     agattr(g, AGNODE, periKey,  periDef);
-    agattr(g, AGNODE, widthKey, widthDef);
-    agattr(g, AGNODE, heightKey,heightDef);
 
     // Edge attributes
     char eLblKey[]   = "label";      char eLblDef[]   = "";
@@ -1054,11 +1136,6 @@ void GraphCanvas::writeBack() {
         { QByteArray fsb = QString::number(item->fontsize(),'f',1).toLatin1(); agset(n, fsKey,   fsb.data()); }
         { QByteArray stb = item->nodeStyle().toUtf8();                        agset(n, stKey,   stb.data()); }
         { QByteArray pb2 = QString::number(item->peripheries()).toLatin1();   agset(n, periKey, pb2.data()); }
-        // width/height in inches
-        QByteArray wb = QString::number(item->boundingRect().width()/72.0,'f',3).toLatin1();
-        agset(n, widthKey, wb.data());
-        QByteArray hb = QString::number(item->boundingRect().height()/72.0,'f',3).toLatin1();
-        agset(n, heightKey, hb.data());
 
         // Passthrough attrs
         for (auto da = item->dotAttrs().constBegin(); da != item->dotAttrs().constEnd(); ++da) {
@@ -1114,8 +1191,6 @@ void GraphCanvas::writeBack() {
     if (result.isEmpty()) return;
     m_originalDot = result;
     emit dotUpdated(result);
-    if (QFileInfo(graphWindow->currentFile()).isAbsolute())
-        graphWindow->save();
 }
 
 // ── grid snap ─────────────────────────────────────────────────────────────────

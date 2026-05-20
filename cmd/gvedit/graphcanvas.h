@@ -231,8 +231,9 @@ public:
     void    setGridSize(int px)     { m_gridSize = px; }
     QPointF snapToGrid(const QPointF &pos) const;
 
-    bool m_userHasMoved = false;
-    bool m_loading      = false;
+    bool m_userHasMoved  = false;  // reset each loadGraph; prevents duplicate signal
+    bool m_userMovedNode = false;  // session flag; true once user drags in this session
+    bool m_loading       = false;
 
     MdiChild      *graphWindow   = nullptr;
     QMdiSubWindow *subWindowRef  = nullptr;

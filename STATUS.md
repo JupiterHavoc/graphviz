@@ -51,6 +51,24 @@ cascading corruption, but the underlying transform correctness after nop2 has
 not been visually confirmed. Need to: drag a node, save, reload, check pos= values
 are stable across multiple F5 cycles.
 
+### 4. Canvas changes auto-save to disk — incorrect
+
+`GraphCanvas::writeBack()` calls `graphWindow->save()` unconditionally after every
+node drag or property change (150 ms debounce). This bypasses the user's explicit
+save intent. Correct behaviour:
+
+- `writeBack()` updates `m_originalDot` and emits `dotUpdated()` → MdiChild
+  text editor updates (already works).
+- `writeBack()` must NOT call `graphWindow->save()`.
+- The MdiChild `document()->setModified(true)` should be triggered instead so
+  the title bar asterisk [*] appears (MdiChild already has the `documentWasModified`
+  slot wired to `QTextDocument::contentsChange`).
+- The file must only be written when the user explicitly chooses File > Save or
+  File > Save As.
+
+Fix location: `GraphCanvas::writeBack()` — remove or guard the `graphWindow->save()`
+call at the end of the function (cmd/gvedit/graphcanvas.cpp, end of writeBack()).
+
 ### 3. White screen on second F5 — status unknown
 The gvFreeLayout fix was applied and the re-entrancy guard added. Not yet
 confirmed fixed since user hasn't tested repeated F5 with the new build.
