@@ -22,9 +22,7 @@
 #include <QtWidgets>
 #include <cgraph/rdr.h>
 #include <cstdlib>
-#include <QDateTime>
 #include <qfile.h>
-#include <QTextStream>
 #include <string>
 #include <util/gv_find_me.h>
 #include <util/path.h>
@@ -349,81 +347,14 @@ bool CFrmSettings::createLayout() {
 void CFrmSettings::doPreview() {
   if (!graph || !gvc) return;
 
-  static int s_renderCount = 0;
-  ++s_renderCount;
-
-  const QString engine   = WIDGET(QComboBox, cbLayout)->currentText();
-  const QString ts       = QDateTime::currentDateTime().toString(Qt::ISODate);
-  const boxf    bb       = GD_bb(graph);
-  char *dpiVal = agget(graph, const_cast<char *>("dpi"));
-
-  // --- render log: header ---
-  auto renderLog = [&](const QString &line) {
-    QFile f(QStringLiteral("C:/Temp/gvedit_render.log"));
-    if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
-      QTextStream(&f) << line << "\n";
-  };
-
-  renderLog(QStringLiteral("\n=== doPreview() #%1 at %2 ===").arg(s_renderCount).arg(ts));
-  renderLog(QStringLiteral("  engine (cbLayout): \"%1\"").arg(engine));
-  renderLog(QStringLiteral("  dpi attr on graph: %1").arg(dpiVal ? dpiVal : "(null)"));
-  renderLog(QStringLiteral("  GD_bb raw: LL=(%1,%2)  UR=(%3,%4)")
-      .arg(bb.LL.x).arg(bb.LL.y).arg(bb.UR.x).arg(bb.UR.y));
-
   MdiChild *win = getActiveWindow();
-  {
-    ImageViewer *iv = win ? win->previewFrm.get() : nullptr;
-    if (iv)
-      renderLog(QStringLiteral("  ImageViewer size BEFORE loadSVG: %1x%2").arg(iv->width()).arg(iv->height()));
-    else
-      renderLog(QStringLiteral("  ImageViewer: not yet created"));
-  }
 
   // Render SVG in-memory and push directly to the preview widget — no temp files.
   char *buf = nullptr;
   size_t len = 0;
   if (gvRenderData(gvc, graph, "svg", &buf, &len) == 0 && buf && len > 0) {
-    // Write raw SVG to disk for inspection.
-    QFile svgDbg(QStringLiteral("C:/Temp/gvedit_debug.svg"));
-    if (svgDbg.open(QIODevice::WriteOnly | QIODevice::Truncate))
-      svgDbg.write(buf, static_cast<qsizetype>(len));
-
-    // Extract viewBox from SVG header
-    const QString svgHead = QString::fromLatin1(buf, qMin((size_t)800, len));
-    {
-      const int vbIdx = svgHead.indexOf(QStringLiteral("viewBox=\""));
-      QString viewBox = QStringLiteral("(not found)");
-      if (vbIdx >= 0) {
-        const int start = vbIdx + 9;
-        const int end   = svgHead.indexOf(u'"', start);
-        if (end > start) viewBox = svgHead.mid(start, end - start);
-      }
-      renderLog(QStringLiteral("  gvRenderData: len=%1").arg(len));
-      renderLog(QStringLiteral("  SVG viewBox: \"%1\"").arg(viewBox));
-
-      // Also log width= and height= attributes from the SVG root element
-      const int wIdx = svgHead.indexOf(QStringLiteral(" width=\""));
-      const int hIdx = svgHead.indexOf(QStringLiteral(" height=\""));
-      if (wIdx >= 0) {
-        const int s2 = wIdx + 8, e2 = svgHead.indexOf(u'"', s2);
-        if (e2 > s2) renderLog(QStringLiteral("  SVG width attr: \"%1\"").arg(svgHead.mid(s2, e2-s2)));
-      }
-      if (hIdx >= 0) {
-        const int s2 = hIdx + 9, e2 = svgHead.indexOf(u'"', s2);
-        if (e2 > s2) renderLog(QStringLiteral("  SVG height attr: \"%1\"").arg(svgHead.mid(s2, e2-s2)));
-      }
-    }
-
     win->loadPreview(QByteArray(buf, static_cast<qsizetype>(len)));
-
-    {
-      ImageViewer *iv = win->previewFrm.get();
-      if (iv)
-        renderLog(QStringLiteral("  ImageViewer size AFTER  loadSVG: %1x%2").arg(iv->width()).arg(iv->height()));
-    }
   } else {
-    renderLog(QStringLiteral("  gvRenderData returned EMPTY! buf=%1 len=%2")
-        .arg(reinterpret_cast<quintptr>(buf)).arg(static_cast<quint64>(len)));
     qWarning("doPreview: gvRenderData returned empty SVG (buf=%p len=%zu)", buf, len);
   }
   if (buf) gvFreeRenderData(buf);

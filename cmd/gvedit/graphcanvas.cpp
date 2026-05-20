@@ -20,10 +20,8 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
-#include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
-#include <QTextStream>
 #include <QFormLayout>
 #include <QGraphicsScene>
 #include <QGraphicsView>
@@ -848,21 +846,6 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
     }
     m_scene->setSceneRect(-10.0, -10.0, (bb.UR.x - bb.LL.x)+20.0, (bb.UR.y - bb.LL.y)+20.0);
 
-    // --- loadGraph diagnostic log ---
-    static int s_lgCount = 0;
-    ++s_lgCount;
-    {
-        QFile lg(QStringLiteral("C:/Temp/gvedit_loadgraph.log"));
-        if (lg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-            QTextStream ls(&lg);
-            ls << "\n=== loadGraph() #" << s_lgCount << " at "
-               << QDateTime::currentDateTime().toString(Qt::ISODate) << " ===\n";
-            ls << "  GD_bb raw:  LL=(" << bb.LL.x << "," << bb.LL.y
-               << ")  UR=(" << bb.UR.x << "," << bb.UR.y << ")\n";
-            ls << "  m_bbLLx=" << m_bbLLx << "  m_bbURy=" << m_bbURy << "\n";
-        }
-    }
-
     // --- Nodes ---
     // Keys we handle explicitly (not put in dotAttrs)
     static const QSet<QString> kExplicit = {
@@ -880,20 +863,6 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
         const double sx = coord.x - bb.LL.x - w/2.0;
         const double sy = bb.UR.y - coord.y  - h/2.0;
         const QString nodeName = QString::fromUtf8(agnameof(n));
-
-        // --- per-node diagnostic log ---
-        {
-            QFile lg(QStringLiteral("C:/Temp/gvedit_loadgraph.log"));
-            if (lg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-                QTextStream ls(&lg);
-                ls << "  node \"" << nodeName << "\":"
-                   << "  coord=(" << coord.x << "," << coord.y << ")"
-                   << "  ND_width=" << ND_width(n) << "in"
-                   << "  ND_height=" << ND_height(n) << "in"
-                   << "  w_pts=" << w << "  h_pts=" << h
-                   << "  scene=(" << sx << "," << sy << ")\n";
-            }
-        }
 
         char labelKey[] = "label";
         char shapeKey[] = "shape";
