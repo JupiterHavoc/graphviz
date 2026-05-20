@@ -14,11 +14,24 @@
 #include "graphcanvas.h"
 #include "mainwindow.h"
 #include "mdichild.h"
+#include <QSettings>
+#include <QStandardPaths>
 #include <QStringList>
 #include <QtWidgets>
 #include <optional>
 #include <qframe.h>
 #include <string_view>
+
+static QString lastOpenDir() {
+    return QSettings(QStringLiteral("Graphviz"), QStringLiteral("gvedit"))
+        .value(QStringLiteral("lastDir"),
+               QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+        .toString();
+}
+static void saveLastOpenDir(const QString &dir) {
+    QSettings(QStringLiteral("Graphviz"), QStringLiteral("gvedit"))
+        .setValue(QStringLiteral("lastDir"), dir);
+}
 
 QTextEdit *globTextEdit;
 
@@ -189,17 +202,13 @@ void CMainWindow::addFile(const QString &fileName) {
 }
 
 void CMainWindow::slotOpen() {
-  QStringList filters{
-      QStringLiteral("*.cpp"),
-      QStringLiteral("*.cxx"),
-      QStringLiteral("*.cc"),
-  };
-
-  QFileDialog fd;
-  fd.setNameFilter(QStringLiteral("XML (*.xml)"));
-  QString fileName = fd.getOpenFileName(this);
-
-  addFile(fileName);
+  const QString fileName = QFileDialog::getOpenFileName(
+      this, tr("Open Graph File"), lastOpenDir(),
+      tr("Graphviz Files (*.gv *.dot *.digraph *.graph);;All Files (*)"));
+  if (!fileName.isEmpty()) {
+    saveLastOpenDir(QFileInfo(fileName).absolutePath());
+    addFile(fileName);
+  }
 }
 
 void CMainWindow::slotSave() {
@@ -495,7 +504,9 @@ void CMainWindow::menus() {
   mFile->addAction(saveAct);
   mFile->addAction(saveAsAct);
   mFile->addSeparator();
-
+  mFile->addAction(closeAct);
+  mFile->addAction(closeAllAct);
+  mFile->addSeparator();
   mFile->addAction(exitAct);
 
   mEdit->addAction(cutAct);

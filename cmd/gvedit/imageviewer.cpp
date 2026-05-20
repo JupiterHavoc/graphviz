@@ -13,8 +13,10 @@
 #include "imageviewer.h"
 #include "mdichild.h"
 #include <QCloseEvent>
+#include <QFile>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QTextStream>
 #include <QTimer>
 #include <QtSvg/QSvgRenderer>
 #include <QtSvgWidgets/QSvgWidget>
@@ -43,6 +45,18 @@ bool ImageViewer::loadSVG(const QByteArray &svgData)
     m_svgData = svgData;
     m_svgWidget->load(m_svgData);
     if (!m_svgWidget->renderer()->isValid()) { m_svgData.clear(); return false; }
+
+    {
+        QFile dbg(QStringLiteral("C:/Temp/gvedit_debug.log"));
+        if (dbg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+            QTextStream s(&dbg);
+            const QSize vp  = m_scrollArea->viewport()->size();
+            const QSize def = m_svgWidget->renderer()->defaultSize();
+            s << "  ImageViewer::loadSVG — viewport=" << vp.width() << "x" << vp.height()
+              << "  renderer defaultSize=" << def.width() << "x" << def.height() << "\n";
+        }
+    }
+
     QTimer::singleShot(0, this, [this]() { fitToViewport(); });
     return true;
 }

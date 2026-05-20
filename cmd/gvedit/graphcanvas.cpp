@@ -485,6 +485,23 @@ QVariant EdgeLabelItem::itemChange(GraphicsItemChange change, const QVariant &va
     return QGraphicsItem::itemChange(change, value);
 }
 
+// Returns the point where `line` crosses a side of `rect`, or `fallback` if
+// there is no bounded intersection (e.g. line starts inside rect).
+static QPointF lineRectBorder(const QLineF &line, const QRectF &rect,
+                               const QPointF &fallback) {
+    const QLineF sides[4] = {
+        {rect.topLeft(),     rect.topRight()   },
+        {rect.topRight(),    rect.bottomRight() },
+        {rect.bottomRight(), rect.bottomLeft()  },
+        {rect.bottomLeft(),  rect.topLeft()     },
+    };
+    QPointF pt;
+    for (const QLineF &side : sides)
+        if (line.intersects(side, &pt) == QLineF::BoundedIntersection)
+            return pt;
+    return fallback;
+}
+
 // ── EdgeItem ──────────────────────────────────────────────────────────────────
 
 EdgeItem::EdgeItem(NodeItem *tail, NodeItem *head,
@@ -540,8 +557,18 @@ void EdgeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidge
     const double angle = std::atan2(-m_line.dy(), m_line.dx());
     const bool fwd = (m_arrowdir != QLatin1String("none") && m_arrowdir != QLatin1String("back"));
     const bool bwd = (m_arrowdir == QLatin1String("both") || m_arrowdir == QLatin1String("back"));
-    if (fwd) drawArrowTip(painter, m_line.p2(), angle, m_arrowhead, col);
-    if (bwd) drawArrowTip(painter, m_line.p1(), angle + M_PI, m_arrowhead, col);
+    // Place arrow tips at the node border, not the node center (which is hidden
+    // under the node shape because nodes have a higher z-value than edges).
+    if (fwd) {
+        const QPointF tip = lineRectBorder(
+            QLineF(m_line.p1(), m_line.p2()), m_head->sceneBoundingRect(), m_line.p2());
+        drawArrowTip(painter, tip, angle, m_arrowhead, col);
+    }
+    if (bwd) {
+        const QPointF tip = lineRectBorder(
+            QLineF(m_line.p2(), m_line.p1()), m_tail->sceneBoundingRect(), m_line.p1());
+        drawArrowTip(painter, tip, angle + M_PI, m_arrowhead, col);
+    }
 }
 
 void EdgeItem::drawArrowTip(QPainter *painter, const QPointF &tip,
@@ -751,9 +778,17 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
                           : (strict ? Agstrictundirected : Agundirected);
     }
 
-    const boxf   bb    = GD_bb(g);
-    m_bbLLx            = bb.LL.x;
-    m_bbURy            = bb.UR.y;
+    const boxf bb = GD_bb(g);
+    m_bbLLx = bb.LL.x;
+    m_bbURy = bb.UR.y;
+    // Guard: if the bounding box is absurdly large (corrupt pos cascade), reset
+    // to zero so writeBack doesn't amplify the error further.
+    if (std::fabs(m_bbLLx) > 100000.0 || m_bbURy > 100000.0 || m_bbURy < 0.0) {
+        qWarning("loadGraph: bounding box looks corrupt (LL=%g,%g UR=%g,%g) — resetting",
+                 bb.LL.x, bb.LL.y, bb.UR.x, bb.UR.y);
+        m_bbLLx = 0.0;
+        m_bbURy = bb.UR.y - bb.LL.y; // use height as a safe approximation
+    }
     m_scene->setSceneRect(-10.0, -10.0, (bb.UR.x - bb.LL.x)+20.0, (bb.UR.y - bb.LL.y)+20.0);
 
     // --- Nodes ---
@@ -1000,8 +1035,15 @@ void GraphCanvas::writeBack() {
 
         const QPointF c = item->mapToScene(item->boundingRect().center());
         const double gvX = c.x() + m_bbLLx, gvY = m_bbURy - c.y();
-        QByteArray pb = QStringLiteral("%1,%2!").arg(gvX,0,'f',2).arg(gvY,0,'f',2).toLatin1();
-        agset(n, posKey, pb.data());
+        // Reject positions that look corrupt — writing them would cascade the bug.
+        if (std::fabs(gvX) < 10000.0 && std::fabs(gvY) < 10000.0) {
+            QByteArray pb = QStringLiteral("%1,%2!").arg(gvX,0,'f',2).arg(gvY,0,'f',2).toLatin1();
+            agset(n, posKey, pb.data());
+        } else {
+            qWarning("writeBack: node %s pos (%g,%g) out of sane range — skipping",
+                     nb.constData(), gvX, gvY);
+            agset(n, posKey, const_cast<char *>(""));
+        }
 
         QByteArray lb = item->label().toUtf8();          agset(n, lblKey,  lb.data());
         QByteArray sb = item->nodeShape().toUtf8();      agset(n, shpKey,  sb.data());

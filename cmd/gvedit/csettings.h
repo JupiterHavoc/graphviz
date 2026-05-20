@@ -62,4 +62,5 @@ private:
     bool loadGraph(MdiChild* m);
     bool createLayout();
     bool renderLayout();
+    bool m_rendering = false;
 };

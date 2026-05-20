@@ -282,10 +282,26 @@ bool CFrmSettings::loadGraph(MdiChild *m) {
     m->canvasFrm->flushWriteBack();
   graphData.append(m->toPlainText());
   setActiveWindow(m);
+
+  // Auto-detect pinned positions: if the graph has pos="...!" attrs, switch the
+  // layout dropdown (and the MdiChild's saved index) to "manual" so nop2 is used
+  // and positions are preserved rather than being discarded by a computed engine.
+  const bool hasPinned = graphData.contains(QStringLiteral("pos="))
+                      && graphData.contains(QStringLiteral("!\""));
+  QComboBox *cb = WIDGET(QComboBox, cbLayout);
+  if (hasPinned && cb && cb->currentText() != QStringLiteral("manual")) {
+    const int idx = cb->findText(QStringLiteral("manual"));
+    if (idx >= 0) {
+      cb->setCurrentIndex(idx);
+      m->layoutIdx = idx;
+    }
+  }
+
   return true;
 }
 
 bool CFrmSettings::createLayout() {
+  if (!gvc) return false;
   rdr_t rdr;
   // first attach attributes to graph
   int _pos = graphData.indexOf(tr("{"));
@@ -306,31 +322,84 @@ bool CFrmSettings::createLayout() {
     return false;
   }
   Agraph_t *G = this->graph;
+
+  // Force 96 DPI so the SVG viewBox matches screen resolution (default is 72).
+  char dpiKey[] = "dpi";
+  char dpiVal[] = "96";
+  agattr(G, AGRAPH, dpiKey, dpiVal);
+  agset(G, dpiKey, dpiVal);
+
   const QString layout = WIDGET(QComboBox, cbLayout)->currentText();
 
+  char posKey[] = "pos";
   if (layout != QLatin1String("manual")) {
     // Strip any pinned positions so the engine always computes a fresh layout.
-    // This prevents stale or corrupted pos values from inflating the bounding
-    // box and making the canvas scene unreasonably large.
-    char posKey[] = "pos";
     for (Agnode_t *n = agfstnode(G); n; n = agnxtnode(G, n)) {
       char *pv = agget(n, posKey);
       if (pv && pv[0]) agset(n, posKey, const_cast<char *>(""));
     }
     gvLayout(gvc, G, layout.toUtf8().constData());
   } else {
-    // "manual" layout: use neato with pinned positions (pos="x,y!" on all nodes)
-    gvLayout(gvc, G, "neato");
+    // "manual" layout: use nop2 (neato -n2) — reads pos attrs, only routes edges,
+    // never moves nodes. Strip any obviously corrupt pos values first to prevent
+    // the bounding-box cascade bug.
+    for (Agnode_t *n = agfstnode(G); n; n = agnxtnode(G, n)) {
+      char *pv = agget(n, posKey);
+      if (pv && pv[0]) {
+        double px = 0.0, py = 0.0;
+        if (std::sscanf(pv, "%lf,%lf", &px, &py) == 2 &&
+            (std::fabs(px) > 100000.0 || std::fabs(py) > 100000.0)) {
+          agset(n, posKey, const_cast<char *>(""));
+        }
+      }
+    }
+    gvLayout(gvc, G, "nop2");
   }
   return true;
 }
 
 void CFrmSettings::doPreview() {
+  if (!graph || !gvc) return;
+
+  // --- diagnostic log ---
+  {
+    QFile dbg(QStringLiteral("C:/Temp/gvedit_debug.log"));
+    if (dbg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+      QTextStream s(&dbg);
+      s << "=== doPreview() ===\n";
+      char *dpiVal = agget(graph, const_cast<char *>("dpi"));
+      s << "  dpi attr on graph: " << (dpiVal ? dpiVal : "(null)") << "\n";
+      boxf bb = GD_bb(graph);
+      s << "  GD_bb: LL=(" << bb.LL.x << "," << bb.LL.y
+        << ")  UR=(" << bb.UR.x << "," << bb.UR.y << ")\n";
+    }
+  }
+
   // Render SVG in-memory and push directly to the preview widget — no temp files.
   char *buf = nullptr;
   size_t len = 0;
   if (gvRenderData(gvc, graph, "svg", &buf, &len) == 0 && buf && len > 0) {
+    // Write raw SVG to disk for inspection.
+    QFile svgDbg(QStringLiteral("C:/Temp/gvedit_debug.svg"));
+    if (svgDbg.open(QIODevice::WriteOnly | QIODevice::Truncate))
+      svgDbg.write(buf, static_cast<qsizetype>(len));
+
+    QFile dbg(QStringLiteral("C:/Temp/gvedit_debug.log"));
+    if (dbg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+      QTextStream s(&dbg);
+      s << "  gvRenderData: len=" << len << "\n";
+      s << "  SVG header (first 400 chars):\n"
+        << QString::fromLatin1(buf, qMin((int)len, 400)) << "\n";
+    }
+
     getActiveWindow()->loadPreview(QByteArray(buf, static_cast<qsizetype>(len)));
+  } else {
+    QFile dbg(QStringLiteral("C:/Temp/gvedit_debug.log"));
+    if (dbg.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+      QTextStream s(&dbg);
+      s << "  gvRenderData returned empty! buf=" << (void*)buf << " len=" << len << "\n";
+    }
+    qWarning("doPreview: gvRenderData returned empty SVG (buf=%p len=%zu)", buf, len);
   }
   if (buf) gvFreeRenderData(buf);
 
@@ -403,16 +472,37 @@ void CFrmSettings::saveContent() {
 }
 
 int CFrmSettings::drawGraph() {
+  if (m_rendering) return QDialog::Rejected;
+
+  // Warn when switching away from pinned manual positions to a computed engine.
+  const QString chosenLayout = WIDGET(QComboBox, cbLayout)->currentText();
+  if (chosenLayout != QLatin1String("manual")
+      && graphData.contains(QStringLiteral("pos="))
+      && graphData.contains(QStringLiteral("!\""))) {
+    if (QMessageBox::warning(this,
+            tr("Recalculate Layout?"),
+            tr("The graph has manually-placed nodes (pinned positions).\n"
+               "Switching to \"%1\" will recalculate all positions and discard them.\n\n"
+               "Continue?").arg(chosenLayout),
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No) != QMessageBox::Yes) {
+      return QDialog::Rejected;
+    }
+  }
+
+  m_rendering = true;
+
   if (createLayout() && renderLayout()) {
     getActiveWindow()->settingsSet = false;
   }
-  if (graph) {
+  if (gvc && graph) {
     gvFreeLayout(gvc, graph);
     agclose(graph);
     graph = nullptr;
   }
   agreseterrors();
 
+  m_rendering = false;
   return QDialog::Accepted;
 }
 

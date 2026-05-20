@@ -13,9 +13,22 @@
 #include "csettings.h"
 #include "mainwindow.h"
 #include "mdichild.h"
+#include <QSettings>
+#include <QStandardPaths>
 #include <QtGlobal>
 #include <QtWidgets>
 #include <memory>
+
+static QString lastOpenDir() {
+    return QSettings(QStringLiteral("Graphviz"), QStringLiteral("gvedit"))
+        .value(QStringLiteral("lastDir"),
+               QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+        .toString();
+}
+static void saveLastOpenDir(const QString &dir) {
+    QSettings(QStringLiteral("Graphviz"), QStringLiteral("gvedit"))
+        .setValue(QStringLiteral("lastDir"), dir);
+}
 
 MdiChild::MdiChild() {
   setAttribute(Qt::WA_DeleteOnClose);
@@ -68,10 +81,14 @@ bool MdiChild::save() {
 }
 
 bool MdiChild::saveAs() {
-  QString fileName = QFileDialog::getSaveFileName(this, tr("Save As"), curFile);
+  const QString startDir = curFile.isEmpty() ? lastOpenDir()
+                                             : QFileInfo(curFile).absolutePath();
+  const QString fileName = QFileDialog::getSaveFileName(
+      this, tr("Save As"), startDir,
+      tr("Graphviz Files (*.gv *.dot);;All Files (*)"));
   if (fileName.isEmpty())
     return false;
-
+  saveLastOpenDir(QFileInfo(fileName).absolutePath());
   return saveFile(fileName);
 }
 
