@@ -17,6 +17,7 @@
 #include <QMap>
 #include <QString>
 #include <QTimer>
+#include <QUndoStack>
 #include <QVector>
 
 #include <gvc/gvc.h>
@@ -27,6 +28,28 @@ class GraphCanvas;
 class MdiChild;
 class QGraphicsScene;
 class QMdiSubWindow;
+class QUndoCommand;
+
+// ── Snapshots (used by undo command classes) ──────────────────────────────────
+
+struct NodeSnapshot {
+    QString name, label, shape, fillcolor, bordercolor, fontcolor, fontname, nodeStyle;
+    double  fontsize    = 14.0;
+    int     peripheries = 1;
+    QPointF pos;
+    qreal   width  = 72.0;
+    qreal   height = 36.0;
+    QMap<QString, QString> dotAttrs;
+};
+
+struct EdgeSnapshot {
+    QString tailName, headName, label, color, style, arrowhead, arrowdir;
+    double  penwidth     = 1.0;
+    double  weight       = 1.0;
+    bool    constraint   = true;
+    bool    hasLabelItem = false;
+    QPointF labelPos;
+};
 
 // One graph node rendered as a draggable shape.
 class NodeItem : public QGraphicsItem {
@@ -62,6 +85,7 @@ public:
     // Passthrough DOT attrs (tooltip, URL, group, etc.)
     QString dotAttr(const QString &key) const { return m_dotAttrs.value(key); }
     void    setDotAttr(const QString &key, const QString &val) { m_dotAttrs[key] = val; }
+    void    clearDotAttrs() { m_dotAttrs.clear(); }
     const QMap<QString, QString> &dotAttrs() const { return m_dotAttrs; }
 
     void addEdge   (EdgeItem *edge);
@@ -114,6 +138,8 @@ public:
 
 protected:
     QVariant itemChange(GraphicsItemChange change, const QVariant &value) override;
+    void mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event) override;
+    void contextMenuEvent(QGraphicsSceneContextMenuEvent *event) override;
 
 private:
     QString      m_text;
@@ -196,7 +222,8 @@ protected:
     void contextMenuEvent(QContextMenuEvent *event) override;
     void keyPressEvent(QKeyEvent *event)            override;
 private:
-    GraphCanvas *m_canvas;
+    GraphCanvas            *m_canvas;
+    QMap<QString, QPointF>  m_preDragPositions;
 };
 
 // Interactive canvas window.
@@ -224,6 +251,7 @@ public:
     void editNodePosition  (NodeItem *node);
     void editNodeProperties(NodeItem *node);
     void editEdgeProperties(EdgeItem *edge);
+    void editEdgeLabel     (EdgeItem *edge);
 
     bool    snapEnabled() const { return m_snapEnabled; }
     int     gridSize()    const { return m_gridSize;    }
@@ -231,12 +259,20 @@ public:
     void    setGridSize(int px)     { m_gridSize = px; }
     QPointF snapToGrid(const QPointF &pos) const;
 
-    bool m_userHasMoved  = false;  // reset each loadGraph; prevents duplicate signal
-    bool m_userMovedNode = false;  // session flag; true once user drags in this session
+    // Undo support
+    NodeItem *nodeItem(const QString &name) const { return m_nodeItems.value(name); }
+    EdgeItem *edgeItemBetween(const QString &tailName, const QString &headName) const;
+    void applyNodeState(const NodeSnapshot &s);
+    void applyEdgeState(const EdgeSnapshot &s);
+
+    bool m_userHasMoved  = false;
+    bool m_userMovedNode = false;
     bool m_loading       = false;
 
     MdiChild      *graphWindow   = nullptr;
     QMdiSubWindow *subWindowRef  = nullptr;
+
+    QUndoStack    *m_undoStack   = nullptr;
 
 signals:
     void dotUpdated(const QString &dot);
@@ -246,8 +282,13 @@ protected:
     void closeEvent(QCloseEvent *event) override;
     void showEvent(QShowEvent  *event)  override;
 
-
 private:
+    // Low-level scene operations (used by undo commands)
+    NodeItem *_addNodeFromSnapshot(const NodeSnapshot &s);
+    void      _removeNodeItem(const QString &name);
+    EdgeItem *_addEdgeFromSnapshot(const EdgeSnapshot &s);
+    void      _removeEdgeItem(EdgeItem *edge);
+
     QGraphicsScene *m_scene;
     CanvasView     *m_view;
     QMap<QString, NodeItem *> m_nodeItems;
@@ -267,4 +308,11 @@ private:
     QLabel    *m_layoutLabel    = nullptr;
 
     friend class CanvasView;
+    friend class MoveNodeCommand;
+    friend class NodePropertyCommand;
+    friend class EdgePropertyCommand;
+    friend class CreateNodeCommand;
+    friend class DeleteNodeCommand;
+    friend class CreateEdgeCommand;
+    friend class DeleteEdgeCommand;
 };

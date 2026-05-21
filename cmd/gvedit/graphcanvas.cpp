@@ -41,6 +41,8 @@
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QToolBar>
+#include <QUndoCommand>
+#include <QUndoStack>
 #include <QVBoxLayout>
 #include <QtWidgets>
 
@@ -132,30 +134,219 @@ static QWidget *makeColorWidget(const QString &initial, QWidget *parent,
     return w;
 }
 
-static QStringList parseRecordLabel(const QString &rawLabel) {
-    QString s = rawLabel.trimmed();
-    if (s.startsWith(u'{') && s.endsWith(u'}'))
-        s = s.mid(1, s.length() - 2).trimmed();
-    QStringList result;
+// ── Snapshot helpers ──────────────────────────────────────────────────────────
+
+static NodeSnapshot snapshotNode(const NodeItem *item) {
+    return { item->name(), item->label(), item->nodeShape(),
+             item->fillcolor(), item->bordercolor(), item->fontcolor(),
+             item->fontname(), item->nodeStyle(), item->fontsize(),
+             item->peripheries(), item->pos(),
+             item->boundingRect().width(), item->boundingRect().height(),
+             item->dotAttrs() };
+}
+
+static EdgeSnapshot snapshotEdge(const EdgeItem *e) {
+    return { e->tail()->name(), e->head()->name(),
+             e->edgeLabel(), e->edgeColor(), e->edgeStyle(),
+             e->arrowhead(), e->arrowdir(),
+             e->edgePenwidth(), e->edgeWeight(), e->constraint(),
+             e->labelItem() != nullptr,
+             e->labelItem() ? e->labelItem()->pos() : QPointF{} };
+}
+
+// ── Undo command classes ──────────────────────────────────────────────────────
+
+class MoveNodeCommand : public QUndoCommand {
+    GraphCanvas            *m_canvas;
+    QMap<QString, QPointF>  m_before, m_after;
+    bool                    m_firstRedo = true;
+public:
+    MoveNodeCommand(GraphCanvas *c, const QMap<QString,QPointF> &before,
+                    const QMap<QString,QPointF> &after)
+        : QUndoCommand(GraphCanvas::tr("Move Node")),
+          m_canvas(c), m_before(before), m_after(after) {}
+
+    void apply(const QMap<QString, QPointF> &positions) {
+        for (auto it = positions.constBegin(); it != positions.constEnd(); ++it) {
+            NodeItem *ni = m_canvas->nodeItem(it.key());
+            if (!ni) continue;
+            ni->setPos(it.value());
+            for (EdgeItem *e : ni->edges()) {
+                e->updatePos();
+                if (e->labelItem()) e->labelItem()->syncToMidpoint();
+            }
+        }
+        m_canvas->scheduleWriteBack();
+    }
+    void undo() override { apply(m_before); }
+    void redo() override {
+        if (m_firstRedo) { m_firstRedo = false; m_canvas->scheduleWriteBack(); return; }
+        apply(m_after);
+    }
+};
+
+class NodePropertyCommand : public QUndoCommand {
+    GraphCanvas  *m_canvas;
+    NodeSnapshot  m_before, m_after;
+public:
+    NodePropertyCommand(GraphCanvas *c, const NodeSnapshot &before,
+                        const NodeSnapshot &after,
+                        const QString &text = GraphCanvas::tr("Edit Node Properties"))
+        : QUndoCommand(text), m_canvas(c), m_before(before), m_after(after) {}
+    void undo() override { m_canvas->applyNodeState(m_before); }
+    void redo() override { m_canvas->applyNodeState(m_after);  }
+};
+
+class EdgePropertyCommand : public QUndoCommand {
+    GraphCanvas  *m_canvas;
+    EdgeSnapshot  m_before, m_after;
+public:
+    EdgePropertyCommand(GraphCanvas *c, const EdgeSnapshot &before,
+                        const EdgeSnapshot &after,
+                        const QString &text = GraphCanvas::tr("Edit Edge Properties"))
+        : QUndoCommand(text), m_canvas(c), m_before(before), m_after(after) {}
+    void undo() override { m_canvas->applyEdgeState(m_before); }
+    void redo() override { m_canvas->applyEdgeState(m_after);  }
+};
+
+class CreateNodeCommand : public QUndoCommand {
+    GraphCanvas  *m_canvas;
+    NodeSnapshot  m_snap;
+public:
+    CreateNodeCommand(GraphCanvas *c, const NodeSnapshot &snap)
+        : QUndoCommand(GraphCanvas::tr("Create Node")), m_canvas(c), m_snap(snap) {}
+    void undo() override { m_canvas->_removeNodeItem(m_snap.name); m_canvas->scheduleWriteBack(); }
+    void redo() override { m_canvas->_addNodeFromSnapshot(m_snap);  m_canvas->scheduleWriteBack(); }
+};
+
+class DeleteNodeCommand : public QUndoCommand {
+    GraphCanvas        *m_canvas;
+    NodeSnapshot        m_nodeSnap;
+    QVector<EdgeSnapshot> m_edgeSnaps;
+public:
+    DeleteNodeCommand(GraphCanvas *c, NodeItem *node)
+        : QUndoCommand(GraphCanvas::tr("Delete Node")), m_canvas(c),
+          m_nodeSnap(snapshotNode(node)) {
+        for (EdgeItem *e : node->edges())
+            m_edgeSnaps << snapshotEdge(e);
+    }
+    void undo() override {
+        m_canvas->_addNodeFromSnapshot(m_nodeSnap);
+        for (const EdgeSnapshot &es : std::as_const(m_edgeSnaps))
+            m_canvas->_addEdgeFromSnapshot(es);
+        m_canvas->scheduleWriteBack();
+    }
+    void redo() override { m_canvas->_removeNodeItem(m_nodeSnap.name); m_canvas->scheduleWriteBack(); }
+};
+
+class CreateEdgeCommand : public QUndoCommand {
+    GraphCanvas  *m_canvas;
+    EdgeSnapshot  m_snap;
+public:
+    CreateEdgeCommand(GraphCanvas *c, const EdgeSnapshot &snap)
+        : QUndoCommand(GraphCanvas::tr("Create Edge")), m_canvas(c), m_snap(snap) {}
+    void undo() override {
+        EdgeItem *e = m_canvas->edgeItemBetween(m_snap.tailName, m_snap.headName);
+        if (e) m_canvas->_removeEdgeItem(e);
+        m_canvas->scheduleWriteBack();
+    }
+    void redo() override { m_canvas->_addEdgeFromSnapshot(m_snap); m_canvas->scheduleWriteBack(); }
+};
+
+class DeleteEdgeCommand : public QUndoCommand {
+    GraphCanvas  *m_canvas;
+    EdgeSnapshot  m_snap;
+public:
+    DeleteEdgeCommand(GraphCanvas *c, EdgeItem *edge)
+        : QUndoCommand(GraphCanvas::tr("Delete Edge")), m_canvas(c),
+          m_snap(snapshotEdge(edge)) {}
+    void undo() override { m_canvas->_addEdgeFromSnapshot(m_snap);                              m_canvas->scheduleWriteBack(); }
+    void redo() override {
+        EdgeItem *e = m_canvas->edgeItemBetween(m_snap.tailName, m_snap.headName);
+        if (e) m_canvas->_removeEdgeItem(e);
+        m_canvas->scheduleWriteBack();
+    }
+};
+
+// ── Record/Mrecord label parsing ──────────────────────────────────────────────
+// Handles nested {} groups that flip horizontal/vertical orientation.
+
+struct RecordCell {
+    bool             isLeaf;
+    QString          text;       // populated when isLeaf
+    bool             horizontal; // split direction when !isLeaf
+    QVector<RecordCell> cells;
+};
+
+// Forward declaration
+static RecordCell parseRecordContent(const QString &s, bool horizontal);
+
+static RecordCell parseRecordField(const QString &raw, bool horizontal) {
+    QString p = raw.trimmed();
+    if (p.startsWith(u'{') && p.endsWith(u'}'))
+        return parseRecordContent(p.mid(1, p.length()-2).trimmed(), !horizontal);
+    // Leaf: strip port syntax <port>
+    if (p.startsWith(u'<')) {
+        int gt = p.indexOf(u'>');
+        if (gt >= 0) p = p.mid(gt+1).trimmed();
+    }
+    return RecordCell{true, p, horizontal, {}};
+}
+
+static RecordCell parseRecordContent(const QString &s, bool horizontal) {
+    QStringList parts;
     int depth = 0, start = 0;
     for (int i = 0; i < s.length(); ++i) {
         if (s[i] == u'{') ++depth;
         else if (s[i] == u'}') --depth;
         else if (s[i] == u'|' && depth == 0) {
-            result << s.mid(start, i - start).trimmed();
-            start = i + 1;
+            parts << s.mid(start, i-start).trimmed();
+            start = i+1;
         }
     }
-    result << s.mid(start).trimmed();
-    for (QString &f : result) {
-        if (f.startsWith(u'<')) {
-            int gt = f.indexOf(u'>');
-            if (gt >= 0) f = f.mid(gt + 1).trimmed();
-        }
-        if (f.startsWith(u'{') && f.endsWith(u'}'))
-            f = f.mid(1, f.length() - 2).trimmed();
-    }
+    parts << s.mid(start).trimmed();
+
+    if (parts.size() == 1)
+        return parseRecordField(parts[0], horizontal);
+
+    RecordCell result{false, {}, horizontal, {}};
+    for (const QString &part : std::as_const(parts))
+        result.cells << parseRecordField(part.trimmed(), horizontal);
     return result;
+}
+
+static void drawRecordCells(QPainter *painter, const RecordCell &cell, const QRectF &r,
+                              const QFont &font, const QColor &textColor,
+                              const QPen &borderPen) {
+    if (cell.isLeaf) {
+        painter->setFont(font);
+        painter->setPen(textColor);
+        painter->drawText(r, Qt::AlignCenter | Qt::TextWordWrap, cell.text);
+        return;
+    }
+    const int n = cell.cells.size();
+    if (n == 0) return;
+    for (int i = 0; i < n; ++i) {
+        QRectF cr;
+        if (cell.horizontal) {
+            const qreal fw = r.width() / n;
+            cr = QRectF(r.left() + i*fw, r.top(), fw, r.height());
+            if (i > 0) {
+                painter->setPen(borderPen);
+                painter->drawLine(QPointF(r.left()+i*fw, r.top()),
+                                  QPointF(r.left()+i*fw, r.bottom()));
+            }
+        } else {
+            const qreal fh = r.height() / n;
+            cr = QRectF(r.left(), r.top() + i*fh, r.width(), fh);
+            if (i > 0) {
+                painter->setPen(borderPen);
+                painter->drawLine(QPointF(r.left(),  r.top()+i*fh),
+                                  QPointF(r.right(), r.top()+i*fh));
+            }
+        }
+        drawRecordCells(painter, cell.cells[i], cr, font, textColor, borderPen);
+    }
 }
 
 // ── NodeItem ──────────────────────────────────────────────────────────────────
@@ -207,28 +398,20 @@ void NodeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidge
     // Record/Mrecord: subdivided label layout — handle entirely and return early
     if (s == QLatin1String("record") || s == QLatin1String("mrecord")) {
         const bool rounded = (s == QLatin1String("mrecord"));
+        if (rounded) painter->drawRoundedRect(r, 6, 6);
+        else         painter->drawRect(r);
+
         QFont font;
         if (!m_fontname.isEmpty()) font.setFamily(m_fontname);
         font.setPointSizeF(m_fontsize > 0 ? m_fontsize : 14.0);
         QColor fc = parseColor(m_fontcolor);
         if (!fc.isValid()) fc = Qt::black;
-        if (rounded) painter->drawRoundedRect(r, 6, 6);
-        else         painter->drawRect(r);
-        const QStringList fields = parseRecordLabel(m_label);
-        if (fields.size() > 1) {
-            const qreal fw = r.width() / fields.size();
-            painter->setPen(pen);
-            for (int i = 1; i < fields.size(); ++i)
-                painter->drawLine(QPointF(r.left()+i*fw, r.top()), QPointF(r.left()+i*fw, r.bottom()));
-            painter->setPen(fc);
-            painter->setFont(font);
-            for (int i = 0; i < fields.size(); ++i)
-                painter->drawText(QRectF(r.left()+i*fw, r.top(), fw, r.height()), Qt::AlignCenter, fields[i]);
-        } else {
-            painter->setPen(fc);
-            painter->setFont(font);
-            painter->drawText(r, Qt::AlignCenter | Qt::TextWordWrap, m_label);
-        }
+
+        QString raw = m_label.trimmed();
+        if (raw.startsWith(u'{') && raw.endsWith(u'}'))
+            raw = raw.mid(1, raw.length()-2).trimmed();
+        const RecordCell root = parseRecordContent(raw, true);
+        drawRecordCells(painter, root, r, font, fc, pen);
         return;
     }
 
@@ -540,6 +723,22 @@ QVariant EdgeLabelItem::itemChange(GraphicsItemChange change, const QVariant &va
     return QGraphicsItem::itemChange(change, value);
 }
 
+void EdgeLabelItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event) {
+    if (m_canvas && m_edge) m_canvas->editEdgeLabel(m_edge);
+    QGraphicsItem::mouseDoubleClickEvent(event);
+}
+
+void EdgeLabelItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
+    if (!m_canvas || !m_edge) return;
+    setSelected(true);
+    QMenu menu;
+    QAction *editAct  = menu.addAction(QStringLiteral("Edit Label..."));
+    QAction *propsAct = menu.addAction(QStringLiteral("Edge Properties..."));
+    QAction *chosen   = menu.exec(event->screenPos());
+    if (chosen == editAct)  m_canvas->editEdgeLabel(m_edge);
+    else if (chosen == propsAct) m_canvas->editEdgeProperties(m_edge);
+}
+
 // Returns the point where `line` crosses a side of `rect`, or `fallback` if
 // there is no bounded intersection (e.g. line starts inside rect).
 static QPointF lineRectBorder(const QLineF &line, const QRectF &rect,
@@ -683,12 +882,15 @@ void EdgeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
     if (!m_canvas) return;
     setSelected(true);
     QMenu menu;
+    QAction *labelAct = menu.addAction(QStringLiteral("Edit Label..."));
     QAction *propsAct = menu.addAction(QStringLiteral("Properties..."));
     menu.addSeparator();
     QAction *delAct   = menu.addAction(QStringLiteral("Delete Edge"));
     QAction *chosen   = menu.exec(event->screenPos());
     if (!chosen) return;
-    if (chosen == propsAct) {
+    if (chosen == labelAct) {
+        m_canvas->editEdgeLabel(this);
+    } else if (chosen == propsAct) {
         m_canvas->editEdgeProperties(this);
     } else if (chosen == delAct) {
         const QString tl = m_tail->label().isEmpty() ? m_tail->name() : m_tail->label();
@@ -725,13 +927,38 @@ void CanvasView::mousePressEvent(QMouseEvent *event) {
         else        m_canvas->cancelConnecting();
         return;
     }
+    if (event->button() == Qt::LeftButton) {
+        m_preDragPositions.clear();
+        for (QGraphicsItem *gi : scene()->selectedItems()) {
+            if (auto *ni = dynamic_cast<NodeItem *>(gi))
+                m_preDragPositions[ni->name()] = ni->pos();
+        }
+        // Also capture the item under the cursor if not yet selected
+        if (QGraphicsItem *gi = itemAt(event->pos())) {
+            if (auto *ni = dynamic_cast<NodeItem *>(gi))
+                m_preDragPositions.insert(ni->name(), ni->pos());
+        }
+    }
     QGraphicsView::mousePressEvent(event);
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent *event) {
     QGraphicsView::mouseReleaseEvent(event);
-    if (event->button() == Qt::LeftButton)
-        m_canvas->scheduleWriteBack();
+    if (event->button() == Qt::LeftButton && !m_preDragPositions.isEmpty()) {
+        QMap<QString, QPointF> after;
+        bool moved = false;
+        for (auto it = m_preDragPositions.constBegin(); it != m_preDragPositions.constEnd(); ++it) {
+            NodeItem *ni = m_canvas->nodeItem(it.key());
+            if (!ni) continue;
+            after[it.key()] = ni->pos();
+            if (ni->pos() != it.value()) moved = true;
+        }
+        if (moved)
+            m_canvas->m_undoStack->push(new MoveNodeCommand(m_canvas, m_preDragPositions, after));
+        else
+            m_canvas->scheduleWriteBack();
+        m_preDragPositions.clear();
+    }
 }
 
 void CanvasView::contextMenuEvent(QContextMenuEvent *event) {
@@ -762,6 +989,23 @@ void CanvasView::keyPressEvent(QKeyEvent *event) {
     if (event->key() == Qt::Key_Escape && m_canvas->m_connectingFrom) {
         m_canvas->cancelConnecting(); return;
     }
+    if (event->matches(QKeySequence::Undo)) {
+        m_canvas->m_undoStack->undo(); return;
+    }
+    if (event->matches(QKeySequence::Redo)) {
+        m_canvas->m_undoStack->redo(); return;
+    }
+    if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
+        const QList<QGraphicsItem *> sel = scene()->selectedItems();
+        for (QGraphicsItem *gi : sel) {
+            if (auto *ni = dynamic_cast<NodeItem *>(gi)) {
+                m_canvas->deleteNode(ni); break;
+            } else if (auto *ei = dynamic_cast<EdgeItem *>(gi)) {
+                m_canvas->deleteEdge(ei); break;
+            }
+        }
+        return;
+    }
     QGraphicsView::keyPressEvent(event);
 }
 
@@ -773,6 +1017,16 @@ GraphCanvas::GraphCanvas(QWidget *parent) : QMainWindow(parent) {
     m_view->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
     m_view->setDragMode(QGraphicsView::RubberBandDrag);
     setCentralWidget(m_view);
+
+    m_undoStack = new QUndoStack(this);
+
+    QMenu *editMenu = menuBar()->addMenu(tr("Edit"));
+    QAction *undoAct = m_undoStack->createUndoAction(this, tr("Undo"));
+    undoAct->setShortcut(QKeySequence::Undo);
+    QAction *redoAct = m_undoStack->createRedoAction(this, tr("Redo"));
+    redoAct->setShortcut(QKeySequence::Redo);
+    editMenu->addAction(undoAct);
+    editMenu->addAction(redoAct);
 
     addToolBar(tr("Canvas"))->addAction(tr("Sync to Editor"), this, &GraphCanvas::writeBack);
 
@@ -804,6 +1058,7 @@ void GraphCanvas::showEvent(QShowEvent *event) {
 
 void GraphCanvas::loadGraph(Agraph_t *g) {
     m_loading = true;
+    m_undoStack->clear();
     // Break EdgeItem ↔ EdgeLabelItem cross-references before clearing the scene.
     // QGraphicsScene::clear() deletes items in arbitrary order; without this,
     // an EdgeLabelItem whose m_edge was already deleted will be accessed via
@@ -1007,6 +1262,152 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
 
 void GraphCanvas::scheduleWriteBack() { m_writeTimer->start(150); }
 void GraphCanvas::flushWriteBack()    { m_writeTimer->stop(); writeBack(); }
+
+// ── Internal scene helpers (used by undo commands) ────────────────────────────
+
+NodeItem *GraphCanvas::_addNodeFromSnapshot(const NodeSnapshot &s) {
+    if (m_nodeItems.contains(s.name)) return m_nodeItems.value(s.name);
+    auto *item = new NodeItem(s.name, s.label, s.width, s.height, s.shape, this);
+    item->setFillcolor  (s.fillcolor);
+    item->setBordercolor(s.bordercolor);
+    item->setFontcolor  (s.fontcolor);
+    item->setFontname   (s.fontname);
+    item->setFontsize   (s.fontsize);
+    item->setNodeStyle  (s.nodeStyle);
+    item->setPeripheries(s.peripheries);
+    for (auto it = s.dotAttrs.constBegin(); it != s.dotAttrs.constEnd(); ++it)
+        item->setDotAttr(it.key(), it.value());
+    bool wasLoading = m_loading; m_loading = true;
+    item->setPos(s.pos);
+    m_loading = wasLoading;
+    m_scene->addItem(item);
+    m_nodeItems[s.name] = item;
+    return item;
+}
+
+void GraphCanvas::_removeNodeItem(const QString &name) {
+    NodeItem *node = m_nodeItems.value(name);
+    if (!node) return;
+    const QVector<EdgeItem *> edgesCopy = node->edges();
+    for (EdgeItem *e : edgesCopy) _removeEdgeItem(e);
+    m_nodeItems.remove(name);
+    m_scene->removeItem(node);
+    delete node;
+}
+
+EdgeItem *GraphCanvas::_addEdgeFromSnapshot(const EdgeSnapshot &s) {
+    NodeItem *tail = m_nodeItems.value(s.tailName);
+    NodeItem *head = m_nodeItems.value(s.headName);
+    if (!tail || !head) return nullptr;
+    // Prevent duplicate
+    for (EdgeItem *e : tail->edges())
+        if (e->tail() == tail && e->head() == head) return e;
+    auto *edge = new EdgeItem(tail, head, this);
+    edge->setEdgeLabel   (s.label);
+    edge->setEdgeColor   (s.color);
+    edge->setEdgePenwidth(s.penwidth);
+    edge->setEdgeStyle   (s.style);
+    edge->setArrowhead   (s.arrowhead);
+    edge->setArrowdir    (s.arrowdir);
+    edge->setEdgeWeight  (s.weight);
+    edge->setConstraint  (s.constraint);
+    if (!s.label.isEmpty()) {
+        auto *lbl = new EdgeLabelItem(s.label, edge, this);
+        if (s.hasLabelItem) lbl->setPos(s.labelPos);
+        else                lbl->syncToMidpoint();
+        m_scene->addItem(lbl);
+        edge->setLabelItem(lbl);
+    }
+    m_scene->addItem(edge);
+    m_edgeItems.append(edge);
+    tail->addEdge(edge);
+    head->addEdge(edge);
+    return edge;
+}
+
+void GraphCanvas::_removeEdgeItem(EdgeItem *edge) {
+    if (!edge) return;
+    if (edge->labelItem()) {
+        m_scene->removeItem(edge->labelItem());
+        delete edge->labelItem();
+        edge->setLabelItem(nullptr);
+    }
+    edge->tail()->removeEdge(edge);
+    edge->head()->removeEdge(edge);
+    m_edgeItems.removeAll(edge);
+    m_scene->removeItem(edge);
+    delete edge;
+}
+
+EdgeItem *GraphCanvas::edgeItemBetween(const QString &tailName, const QString &headName) const {
+    NodeItem *tail = m_nodeItems.value(tailName);
+    NodeItem *head = m_nodeItems.value(headName);
+    if (!tail || !head) return nullptr;
+    for (EdgeItem *e : tail->edges())
+        if (e->tail() == tail && e->head() == head) return e;
+    return nullptr;
+}
+
+void GraphCanvas::applyNodeState(const NodeSnapshot &s) {
+    NodeItem *item = m_nodeItems.value(s.name);
+    if (!item) return;
+    item->setLabel    (s.label);
+    item->setNodeShape(s.shape);
+    item->setFillcolor  (s.fillcolor);
+    item->setBordercolor(s.bordercolor);
+    item->setFontcolor  (s.fontcolor);
+    item->setFontname   (s.fontname);
+    item->setFontsize   (s.fontsize);
+    item->setNodeStyle  (s.nodeStyle);
+    item->setPeripheries(s.peripheries);
+    if (qAbs(s.width  - item->boundingRect().width())  > 0.5 ||
+        qAbs(s.height - item->boundingRect().height()) > 0.5)
+        item->setSize(s.width, s.height);
+    if (item->pos() != s.pos) {
+        bool wasLoading = m_loading; m_loading = true;
+        item->setPos(s.pos);
+        m_loading = wasLoading;
+        for (EdgeItem *e : item->edges()) {
+            e->updatePos();
+            if (e->labelItem()) e->labelItem()->syncToMidpoint();
+        }
+    }
+    item->clearDotAttrs();
+    for (auto it = s.dotAttrs.constBegin(); it != s.dotAttrs.constEnd(); ++it)
+        item->setDotAttr(it.key(), it.value());
+    scheduleWriteBack();
+}
+
+void GraphCanvas::applyEdgeState(const EdgeSnapshot &s) {
+    EdgeItem *e = edgeItemBetween(s.tailName, s.headName);
+    if (!e) return;
+    e->setEdgeLabel   (s.label);
+    e->setEdgeColor   (s.color);
+    e->setEdgePenwidth(s.penwidth);
+    e->setEdgeStyle   (s.style);
+    e->setArrowhead   (s.arrowhead);
+    e->setArrowdir    (s.arrowdir);
+    e->setEdgeWeight  (s.weight);
+    e->setConstraint  (s.constraint);
+    if (!s.label.isEmpty()) {
+        if (!e->labelItem()) {
+            auto *lbl = new EdgeLabelItem(s.label, e, this);
+            if (s.hasLabelItem) lbl->setPos(s.labelPos);
+            else                lbl->syncToMidpoint();
+            m_scene->addItem(lbl);
+            e->setLabelItem(lbl);
+        } else {
+            e->labelItem()->setText(s.label);
+            if (s.hasLabelItem) e->labelItem()->setPos(s.labelPos);
+        }
+    } else if (e->labelItem()) {
+        m_scene->removeItem(e->labelItem());
+        delete e->labelItem();
+        e->setLabelItem(nullptr);
+    }
+    scheduleWriteBack();
+}
+
 void GraphCanvas::setLayoutIndicator(const QString &name) {
     if (m_layoutLabel)
         m_layoutLabel->setText(tr("Layout: ") + name);
@@ -1176,32 +1577,20 @@ void GraphCanvas::createNodeAt(const QPointF &scenePos) {
     do { name = QStringLiteral("node%1").arg(++m_nodeCounter); }
     while (m_nodeItems.contains(name));
     constexpr qreal w = 72.0, h = 36.0;
-    NodeItem *item = new NodeItem(name, name, w, h, QStringLiteral("ellipse"), this);
-    item->setPos(scenePos - QPointF(w/2.0, h/2.0));
-    m_scene->addItem(item);
-    m_nodeItems[name] = item;
-    scheduleWriteBack();
+    NodeSnapshot s;
+    s.name  = name;    s.label = name;
+    s.shape = QStringLiteral("ellipse");
+    s.fillcolor = QStringLiteral("white"); s.bordercolor = QStringLiteral("black");
+    s.fontcolor = QStringLiteral("black");
+    s.fontsize = 14.0; s.peripheries = 1;
+    s.width = w; s.height = h;
+    s.pos = scenePos - QPointF(w/2.0, h/2.0);
+    m_undoStack->push(new CreateNodeCommand(this, s));
 }
 
 void GraphCanvas::deleteNode(NodeItem *node) {
     if (!node) return;
-    const QVector<EdgeItem *> edgesCopy = node->edges();
-    for (EdgeItem *e : edgesCopy) {
-        if (e->labelItem()) {
-            m_scene->removeItem(e->labelItem());
-            delete e->labelItem();
-            e->setLabelItem(nullptr);
-        }
-        e->tail()->removeEdge(e);
-        e->head()->removeEdge(e);
-        m_edgeItems.removeAll(e);
-        m_scene->removeItem(e);
-        delete e;
-    }
-    m_nodeItems.remove(node->name());
-    m_scene->removeItem(node);
-    delete node;
-    scheduleWriteBack();
+    m_undoStack->push(new DeleteNodeCommand(this, node));
 }
 
 void GraphCanvas::startConnecting(NodeItem *from) {
@@ -1222,27 +1611,17 @@ void GraphCanvas::completeEdge(NodeItem *to) {
     if (!from || !to || from == to) return;
     for (EdgeItem *e : std::as_const(m_edgeItems))
         if (e->tail() == from && e->head() == to) return;
-    EdgeItem *edge = new EdgeItem(from, to, this);
-    m_scene->addItem(edge);
-    m_edgeItems.append(edge);
-    from->addEdge(edge);
-    to->addEdge(edge);
-    scheduleWriteBack();
+    EdgeSnapshot s;
+    s.tailName = from->name(); s.headName = to->name();
+    s.color = QStringLiteral("black"); s.style = QStringLiteral("solid");
+    s.arrowhead = QStringLiteral("normal"); s.arrowdir = QStringLiteral("forward");
+    s.penwidth = 1.0; s.weight = 1.0; s.constraint = true;
+    m_undoStack->push(new CreateEdgeCommand(this, s));
 }
 
 void GraphCanvas::deleteEdge(EdgeItem *edge) {
     if (!edge) return;
-    if (edge->labelItem()) {
-        m_scene->removeItem(edge->labelItem());
-        delete edge->labelItem();
-        edge->setLabelItem(nullptr);
-    }
-    edge->tail()->removeEdge(edge);
-    edge->head()->removeEdge(edge);
-    m_edgeItems.removeAll(edge);
-    m_scene->removeItem(edge);
-    delete edge;
-    scheduleWriteBack();
+    m_undoStack->push(new DeleteEdgeCommand(this, edge));
 }
 
 // ── property editing ──────────────────────────────────────────────────────────
@@ -1251,7 +1630,11 @@ void GraphCanvas::editNodeLabel(NodeItem *node) {
     bool ok;
     const QString v = QInputDialog::getText(this, tr("Edit Label"), tr("Label:"),
         QLineEdit::Normal, node->label(), &ok);
-    if (ok) { node->setLabel(v); scheduleWriteBack(); }
+    if (!ok || v == node->label()) return;
+    NodeSnapshot before = snapshotNode(node);
+    node->setLabel(v);
+    NodeSnapshot after = snapshotNode(node);
+    m_undoStack->push(new NodePropertyCommand(this, before, after, tr("Edit Node Label")));
 }
 
 void GraphCanvas::editNodeShape(NodeItem *node) {
@@ -1423,6 +1806,7 @@ void GraphCanvas::editNodeProperties(NodeItem *node) {
     mainLayout->addWidget(btns);
 
     if (dlg.exec() != QDialog::Accepted) return;
+    const NodeSnapshot before = snapshotNode(node);
 
     // Apply appearance
     node->setLabel    (labelEdit->text());
@@ -1473,6 +1857,7 @@ void GraphCanvas::editNodeProperties(NodeItem *node) {
     setDA(QStringLiteral("group"),      groupEdit->text());
     setDA(QStringLiteral("layer"),      layerEdit->text());
 
+    m_undoStack->push(new NodePropertyCommand(this, before, snapshotNode(node)));
     flushWriteBack();
 }
 
@@ -1529,6 +1914,7 @@ void GraphCanvas::editEdgeProperties(EdgeItem *edge) {
     connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(btns);
     if (dlg.exec() != QDialog::Accepted) return;
+    const EdgeSnapshot before = snapshotEdge(edge);
 
     // Handle label item creation/removal
     const QString newLabel = labelEdit->text();
@@ -1551,7 +1937,29 @@ void GraphCanvas::editEdgeProperties(EdgeItem *edge) {
     edge->setArrowdir    (dirCombo->currentText());
     edge->setEdgeWeight  (weightSpin->value());
     edge->setConstraint  (constraintCheck->isChecked());
+    m_undoStack->push(new EdgePropertyCommand(this, before, snapshotEdge(edge)));
     flushWriteBack();
+}
+
+void GraphCanvas::editEdgeLabel(EdgeItem *edge) {
+    bool ok;
+    const QString v = QInputDialog::getText(this, tr("Edit Edge Label"), tr("Label:"),
+        QLineEdit::Normal, edge->edgeLabel(), &ok);
+    if (!ok || v == edge->edgeLabel()) return;
+    const EdgeSnapshot before = snapshotEdge(edge);
+    edge->setEdgeLabel(v);
+    if (!v.isEmpty() && !edge->labelItem()) {
+        auto *lbl = new EdgeLabelItem(v, edge, this);
+        lbl->syncToMidpoint();
+        m_scene->addItem(lbl);
+        edge->setLabelItem(lbl);
+    } else if (v.isEmpty() && edge->labelItem()) {
+        m_scene->removeItem(edge->labelItem());
+        delete edge->labelItem();
+        edge->setLabelItem(nullptr);
+    }
+    m_undoStack->push(new EdgePropertyCommand(this, before, snapshotEdge(edge),
+                                               tr("Edit Edge Label")));
 }
 
 void GraphCanvas::closeEvent(QCloseEvent *event) {

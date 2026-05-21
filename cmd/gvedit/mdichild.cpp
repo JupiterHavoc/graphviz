@@ -47,6 +47,9 @@ void MdiChild::newFile() {
   curFile = tr("graph%1.gv").arg(sequenceNumber++);
   setWindowTitle(curFile + QLatin1String("[*]"));
 
+  setPlainText(QStringLiteral("digraph G {\n}\n"));
+  document()->setModified(false);
+
   connect(document(), &QTextDocument::contentsChange, this,
           &MdiChild::documentWasModified);
 }

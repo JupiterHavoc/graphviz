@@ -180,6 +180,7 @@ void CMainWindow::slotNew() {
   MdiChild *child = createMdiChild();
   child->newFile();
   child->show();
+  slotRun(child);
 }
 
 void CMainWindow::addFile(const QString &fileName) {
