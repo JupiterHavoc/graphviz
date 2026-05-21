@@ -1,5 +1,7 @@
 # gvedit Development Status
 
+## Status: FEATURE COMPLETE
+
 ## Last updated: 2026-05-21 (session 4)
 
 ---
@@ -122,4 +124,4 @@ CFrmSettings::drawGraph()
 | `cmd/gvedit/mdichild.h` | onDotUpdated slot declaration |
 
 ## Git
-Last commit: `(pending)` — "docs: confirm record/Mrecord sub-cells and Ctrl+W visual tests"
+Last commit: `(pending)` — "gvedit: interactive canvas feature complete"
