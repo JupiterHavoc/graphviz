@@ -264,6 +264,7 @@ public:
     EdgeItem *edgeItemBetween(const QString &tailName, const QString &headName) const;
     void applyNodeState(const NodeSnapshot &s);
     void applyEdgeState(const EdgeSnapshot &s);
+    void pushUndoCommand(QUndoCommand *cmd);
 
     bool m_userHasMoved  = false;
     bool m_userMovedNode = false;

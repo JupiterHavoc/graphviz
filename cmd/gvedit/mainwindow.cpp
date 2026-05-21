@@ -443,11 +443,13 @@ void CMainWindow::actions() {
   connect(pasteAct, &QAction::triggered, this, &CMainWindow::slotPaste);
 
   closeAct = new QAction(tr("Cl&ose"), this);
+  closeAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_W));
   closeAct->setStatusTip(tr("Close the active window"));
   connect(closeAct, &QAction::triggered, mdiArea,
           &QMdiArea::closeActiveSubWindow);
 
   closeAllAct = new QAction(tr("Close &All"), this);
+  closeAllAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
   closeAllAct->setStatusTip(tr("Close all the windows"));
   connect(closeAllAct, &QAction::triggered, mdiArea,
           &QMdiArea::closeAllSubWindows);

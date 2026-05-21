@@ -41,6 +41,7 @@
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QToolBar>
+#include <QDebug>
 #include <QUndoCommand>
 #include <QUndoStack>
 #include <QVBoxLayout>
@@ -954,7 +955,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event) {
             if (ni->pos() != it.value()) moved = true;
         }
         if (moved)
-            m_canvas->m_undoStack->push(new MoveNodeCommand(m_canvas, m_preDragPositions, after));
+            m_canvas->pushUndoCommand(new MoveNodeCommand(m_canvas, m_preDragPositions, after));
         else
             m_canvas->scheduleWriteBack();
         m_preDragPositions.clear();
@@ -1011,7 +1012,21 @@ void CanvasView::keyPressEvent(QKeyEvent *event) {
 
 // ── GraphCanvas ───────────────────────────────────────────────────────────────
 
+static void undoLogHandler(QtMsgType type, const QMessageLogContext &,
+                            const QString &msg) {
+    static QFile logFile(QStringLiteral("C:/Temp/gvedit_undo_log.txt"));
+    static bool opened = false;
+    if (!opened) { opened = logFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate); }
+    if (opened && msg.contains(QLatin1String("Canvas undo"))) {
+        QTextStream(&logFile) << msg << "\n";
+        logFile.flush();
+    }
+    // Also forward to default (debugger / stderr)
+    if (type == QtFatalMsg) abort();
+}
+
 GraphCanvas::GraphCanvas(QWidget *parent) : QMainWindow(parent) {
+    qInstallMessageHandler(undoLogHandler);
     m_scene = new QGraphicsScene(this);
     m_view  = new CanvasView(m_scene, this, this);
     m_view->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
@@ -1020,6 +1035,11 @@ GraphCanvas::GraphCanvas(QWidget *parent) : QMainWindow(parent) {
 
     m_undoStack = new QUndoStack(this);
     m_undoStack->setUndoLimit(100);
+    connect(m_undoStack, &QUndoStack::indexChanged, this, [this](int idx) {
+        qDebug("Canvas undo: indexChanged → %d  (count=%d, canUndo=%d, canRedo=%d)",
+               idx, m_undoStack->count(),
+               (int)m_undoStack->canUndo(), (int)m_undoStack->canRedo());
+    });
 
     QMenu *editMenu = menuBar()->addMenu(tr("Edit"));
     QAction *undoAct = m_undoStack->createUndoAction(this, tr("Undo"));
@@ -1059,6 +1079,7 @@ void GraphCanvas::showEvent(QShowEvent *event) {
 
 void GraphCanvas::loadGraph(Agraph_t *g) {
     m_loading = true;
+    qDebug("Canvas undo: CLEAR in loadGraph() — had %d commands", m_undoStack->count());
     m_undoStack->clear();
     // Break EdgeItem ↔ EdgeLabelItem cross-references before clearing the scene.
     // QGraphicsScene::clear() deletes items in arbitrary order; without this,
@@ -1263,6 +1284,14 @@ void GraphCanvas::loadGraph(Agraph_t *g) {
 
 void GraphCanvas::scheduleWriteBack() { m_writeTimer->start(150); }
 void GraphCanvas::flushWriteBack()    { m_writeTimer->stop(); writeBack(); }
+
+void GraphCanvas::pushUndoCommand(QUndoCommand *cmd) {
+    qDebug("Canvas undo: push '%s'  (before: count=%d, idx=%d)",
+           qPrintable(cmd->text()), m_undoStack->count(), m_undoStack->index());
+    m_undoStack->push(cmd);
+    qDebug("Canvas undo:           (after:  count=%d, idx=%d)",
+           m_undoStack->count(), m_undoStack->index());
+}
 
 // ── Internal scene helpers (used by undo commands) ────────────────────────────
 
@@ -1586,12 +1615,12 @@ void GraphCanvas::createNodeAt(const QPointF &scenePos) {
     s.fontsize = 14.0; s.peripheries = 1;
     s.width = w; s.height = h;
     s.pos = scenePos - QPointF(w/2.0, h/2.0);
-    m_undoStack->push(new CreateNodeCommand(this, s));
+    pushUndoCommand(new CreateNodeCommand(this, s));
 }
 
 void GraphCanvas::deleteNode(NodeItem *node) {
     if (!node) return;
-    m_undoStack->push(new DeleteNodeCommand(this, node));
+    pushUndoCommand(new DeleteNodeCommand(this, node));
 }
 
 void GraphCanvas::startConnecting(NodeItem *from) {
@@ -1617,12 +1646,12 @@ void GraphCanvas::completeEdge(NodeItem *to) {
     s.color = QStringLiteral("black"); s.style = QStringLiteral("solid");
     s.arrowhead = QStringLiteral("normal"); s.arrowdir = QStringLiteral("forward");
     s.penwidth = 1.0; s.weight = 1.0; s.constraint = true;
-    m_undoStack->push(new CreateEdgeCommand(this, s));
+    pushUndoCommand(new CreateEdgeCommand(this, s));
 }
 
 void GraphCanvas::deleteEdge(EdgeItem *edge) {
     if (!edge) return;
-    m_undoStack->push(new DeleteEdgeCommand(this, edge));
+    pushUndoCommand(new DeleteEdgeCommand(this, edge));
 }
 
 // ── property editing ──────────────────────────────────────────────────────────
@@ -1635,7 +1664,7 @@ void GraphCanvas::editNodeLabel(NodeItem *node) {
     NodeSnapshot before = snapshotNode(node);
     node->setLabel(v);
     NodeSnapshot after = snapshotNode(node);
-    m_undoStack->push(new NodePropertyCommand(this, before, after, tr("Edit Node Label")));
+    pushUndoCommand(new NodePropertyCommand(this, before, after, tr("Edit Node Label")));
 }
 
 void GraphCanvas::editNodeShape(NodeItem *node) {
@@ -1858,7 +1887,7 @@ void GraphCanvas::editNodeProperties(NodeItem *node) {
     setDA(QStringLiteral("group"),      groupEdit->text());
     setDA(QStringLiteral("layer"),      layerEdit->text());
 
-    m_undoStack->push(new NodePropertyCommand(this, before, snapshotNode(node)));
+    pushUndoCommand(new NodePropertyCommand(this, before, snapshotNode(node)));
     flushWriteBack();
 }
 
@@ -1938,7 +1967,7 @@ void GraphCanvas::editEdgeProperties(EdgeItem *edge) {
     edge->setArrowdir    (dirCombo->currentText());
     edge->setEdgeWeight  (weightSpin->value());
     edge->setConstraint  (constraintCheck->isChecked());
-    m_undoStack->push(new EdgePropertyCommand(this, before, snapshotEdge(edge)));
+    pushUndoCommand(new EdgePropertyCommand(this, before, snapshotEdge(edge)));
     flushWriteBack();
 }
 
@@ -1959,8 +1988,8 @@ void GraphCanvas::editEdgeLabel(EdgeItem *edge) {
         delete edge->labelItem();
         edge->setLabelItem(nullptr);
     }
-    m_undoStack->push(new EdgePropertyCommand(this, before, snapshotEdge(edge),
-                                               tr("Edit Edge Label")));
+    pushUndoCommand(new EdgePropertyCommand(this, before, snapshotEdge(edge),
+                                             tr("Edit Edge Label")));
 }
 
 void GraphCanvas::closeEvent(QCloseEvent *event) {

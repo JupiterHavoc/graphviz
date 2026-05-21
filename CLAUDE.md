@@ -48,10 +48,10 @@ Transform (DOT → canvas):
   sy = bb.UR.y - coord.y - height/2
 
 ## Known active bugs (see STATUS.md for full detail)
-1. SVG rendered at wrong scale — viewBox DPI mismatch (fix: set dpi=96 on graph before gvLayout)
-2. White screen on F5 re-render — gvRenderData returning empty on second call
-3. Crash on third F5 — likely re-entrancy, need m_rendering guard in drawGraph()
-4. Write-back pos corruption — m_bbURy set from wrong bounding box cascades into wrong pos= values
+1. Canvas undo stack clears after ~5 steps despite setUndoLimit(100). The only
+   m_undoStack->clear() is in loadGraph() (called on F5). Suspected: accidental F5
+   triggering reload while canvas is active. Debug logging in place:
+   pushUndoCommand() wrapper + indexChanged signal + C:/Temp/gvedit_undo_log.txt.
 
 ## Test file
 `C:\Temp\canvas_test.gv` — use this for manual testing. Reset to a clean state
@@ -65,3 +65,9 @@ Transform (DOT → canvas):
   to prevent use-after-free in paint/itemChange callbacks.
 - The GVC context (CFrmSettings::gvc) is created once and reused. It is NOT
   thread-safe; doPreview() must never be called re-entrantly.
+- m_undoStack->clear() is called ONLY in GraphCanvas::loadGraph(). writeBack()
+  updating MdiChild text does NOT clear the canvas undo stack (QTextEdit undo and
+  GraphCanvas undo are separate).
+- MoveNodeCommand uses skip-first-redo (m_firstRedo=true): on push(), redo() just
+  calls scheduleWriteBack() without moving anything, because Qt drag has already
+  moved the node. Subsequent redo() applies the saved after-positions.
