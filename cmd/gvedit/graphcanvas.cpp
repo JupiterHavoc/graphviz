@@ -14,7 +14,6 @@
 
 #include <QCheckBox>
 #include <QCloseEvent>
-#include <QColorDialog>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
@@ -95,6 +94,229 @@ static QColor parseColor(const QString &name) {
     return c.isValid() ? c : QColor();
 }
 
+// ── Custom color picker ───────────────────────────────────────────────────────
+
+class GradientBox : public QWidget {
+    Q_OBJECT
+    int    m_hue = 0, m_sat = 200, m_val = 255;
+    QImage m_img;
+
+    void rebuild() {
+        if (size().isEmpty()) return;
+        m_img = QImage(size(), QImage::Format_RGB32);
+        QPainter p(&m_img);
+        QLinearGradient hg(0, 0, m_img.width(), 0);
+        hg.setColorAt(0.0, Qt::white);
+        hg.setColorAt(1.0, QColor::fromHsv(m_hue, 255, 255));
+        p.fillRect(m_img.rect(), hg);
+        QLinearGradient vg(0, 0, 0, m_img.height());
+        vg.setColorAt(0.0, Qt::transparent);
+        vg.setColorAt(1.0, Qt::black);
+        p.fillRect(m_img.rect(), vg);
+    }
+
+    void pick(const QPointF &pt) {
+        const int s = std::clamp(int(pt.x() * 255.0 / width()),  0, 255);
+        const int v = std::clamp(255 - int(pt.y() * 255.0 / height()), 0, 255);
+        m_sat = s; m_val = v;
+        update();
+        emit svChanged(s, v);
+    }
+
+public:
+    explicit GradientBox(QWidget *parent = nullptr) : QWidget(parent) { setFixedSize(210, 210); }
+    void setHue(int h) { m_hue = h; rebuild(); update(); }
+    void setSV (int s, int v) { m_sat = s; m_val = v; update(); }
+
+signals:
+    void svChanged(int s, int v);
+
+protected:
+    void resizeEvent(QResizeEvent *) override { rebuild(); }
+    void paintEvent(QPaintEvent *)  override {
+        if (m_img.isNull()) rebuild();
+        QPainter p(this);
+        p.drawImage(0, 0, m_img);
+        const qreal cx = qreal(m_sat) * width()  / 255.0;
+        const qreal cy = qreal(255 - m_val) * height() / 255.0;
+        p.setPen(QPen(Qt::black, 1));
+        p.drawEllipse(QPointF(cx, cy), 6, 6);
+        p.setPen(QPen(Qt::white, 1));
+        p.drawEllipse(QPointF(cx, cy), 5, 5);
+    }
+    void mousePressEvent(QMouseEvent *e) override { pick(e->position()); }
+    void mouseMoveEvent (QMouseEvent *e) override { if (e->buttons()) pick(e->position()); }
+};
+
+class HueBar : public QWidget {
+    Q_OBJECT
+    int    m_hue = 0;
+    QImage m_img;
+
+    void rebuild() {
+        if (size().isEmpty()) return;
+        m_img = QImage(width(), height(), QImage::Format_RGB32);
+        const int h = m_img.height(), w = m_img.width();
+        for (int y = 0; y < h; ++y) {
+            const QRgb c = QColor::fromHsv(y * 359 / std::max(h - 1, 1), 255, 255).rgb();
+            for (int x = 0; x < w; ++x)
+                m_img.setPixel(x, y, c);
+        }
+    }
+
+    void pick(const QPointF &pt) {
+        m_hue = std::clamp(int(pt.y() * 359.0 / height()), 0, 359);
+        update();
+        emit hueChanged(m_hue);
+    }
+
+public:
+    explicit HueBar(QWidget *parent = nullptr) : QWidget(parent) { setFixedSize(22, 210); }
+    int  hue()     const { return m_hue; }
+    void setHue(int h)   { m_hue = h; update(); }
+
+signals:
+    void hueChanged(int h);
+
+protected:
+    void resizeEvent(QResizeEvent *) override { rebuild(); }
+    void paintEvent(QPaintEvent *)  override {
+        if (m_img.isNull()) rebuild();
+        QPainter p(this);
+        p.drawImage(0, 0, m_img);
+        const int y = int(qreal(m_hue) * height() / 359.0);
+        p.setPen(QPen(Qt::white, 2));
+        p.drawLine(0, y, width(), y);
+    }
+    void mousePressEvent(QMouseEvent *e) override { pick(e->position()); }
+    void mouseMoveEvent (QMouseEvent *e) override { if (e->buttons()) pick(e->position()); }
+};
+
+class ColorPickerDialog : public QDialog {
+    Q_OBJECT
+    GradientBox *m_box;
+    HueBar      *m_hueBar;
+    QLabel      *m_preview;
+    QLineEdit   *m_hexEdit;
+    QSpinBox    *m_hSpin, *m_sSpin, *m_vSpin;
+    QSpinBox    *m_rSpin, *m_gSpin, *m_bSpin;
+    QColor       m_color;
+    bool         m_updating = false;
+
+    void applyColor(const QColor &c) {
+        if (m_updating || !c.isValid()) return;
+        m_updating = true;
+        m_color = c;
+        const int h = c.hsvHue() < 0 ? 0 : c.hsvHue();
+        m_box->setHue(h);
+        m_box->setSV(c.hsvSaturation(), c.value());
+        m_hueBar->setHue(h);
+        m_preview->setStyleSheet(
+            QStringLiteral("background:%1;border:1px solid #888").arg(c.name()));
+        m_hexEdit->setText(c.name());
+        m_hSpin->setValue(h);
+        m_sSpin->setValue(c.hsvSaturation());
+        m_vSpin->setValue(c.value());
+        m_rSpin->setValue(c.red());
+        m_gSpin->setValue(c.green());
+        m_bSpin->setValue(c.blue());
+        m_updating = false;
+    }
+
+public:
+    explicit ColorPickerDialog(const QColor &initial, QWidget *parent = nullptr)
+        : QDialog(parent), m_color(initial.isValid() ? initial : Qt::white)
+    {
+        setWindowTitle(tr("Choose Color"));
+
+        m_box     = new GradientBox(this);
+        m_hueBar  = new HueBar(this);
+        m_preview = new QLabel(this);
+        m_preview->setFixedSize(60, 24);
+        m_hexEdit = new QLineEdit(this);
+        m_hexEdit->setFixedWidth(90);
+        m_hexEdit->setPlaceholderText(QStringLiteral("#rrggbb"));
+
+        auto mkSpin = [this](int lo, int hi) {
+            auto *s = new QSpinBox(this);
+            s->setRange(lo, hi);
+            s->setFixedWidth(55);
+            return s;
+        };
+        m_hSpin = mkSpin(0, 359);
+        m_sSpin = mkSpin(0, 255);
+        m_vSpin = mkSpin(0, 255);
+        m_rSpin = mkSpin(0, 255);
+        m_gSpin = mkSpin(0, 255);
+        m_bSpin = mkSpin(0, 255);
+
+        auto *buttons = new QDialogButtonBox(
+            QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+        connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+        auto *pickerRow = new QHBoxLayout;
+        pickerRow->setSpacing(6);
+        pickerRow->addWidget(m_box);
+        pickerRow->addWidget(m_hueBar);
+
+        auto *previewRow = new QHBoxLayout;
+        previewRow->addWidget(m_preview);
+        previewRow->addWidget(new QLabel(QStringLiteral("Hex:"), this));
+        previewRow->addWidget(m_hexEdit);
+        previewRow->addStretch();
+
+        auto *hsvRow = new QHBoxLayout;
+        hsvRow->addWidget(new QLabel(QStringLiteral("H:"), this)); hsvRow->addWidget(m_hSpin);
+        hsvRow->addWidget(new QLabel(QStringLiteral("S:"), this)); hsvRow->addWidget(m_sSpin);
+        hsvRow->addWidget(new QLabel(QStringLiteral("V:"), this)); hsvRow->addWidget(m_vSpin);
+        hsvRow->addStretch();
+
+        auto *rgbRow = new QHBoxLayout;
+        rgbRow->addWidget(new QLabel(QStringLiteral("R:"), this)); rgbRow->addWidget(m_rSpin);
+        rgbRow->addWidget(new QLabel(QStringLiteral("G:"), this)); rgbRow->addWidget(m_gSpin);
+        rgbRow->addWidget(new QLabel(QStringLiteral("B:"), this)); rgbRow->addWidget(m_bSpin);
+        rgbRow->addStretch();
+
+        auto *vlay = new QVBoxLayout(this);
+        vlay->addLayout(pickerRow);
+        vlay->addLayout(previewRow);
+        vlay->addLayout(hsvRow);
+        vlay->addLayout(rgbRow);
+        vlay->addWidget(buttons);
+
+        connect(m_box, &GradientBox::svChanged, this, [this](int s, int v) {
+            applyColor(QColor::fromHsv(m_hueBar->hue(), s, v));
+        });
+        connect(m_hueBar, &HueBar::hueChanged, this, [this](int h) {
+            applyColor(QColor::fromHsv(h, m_sSpin->value(), m_vSpin->value()));
+        });
+        connect(m_hexEdit, &QLineEdit::textEdited, this, [this](const QString &t) {
+            QString s = t.trimmed();
+            if (!s.startsWith(QLatin1Char('#'))) s.prepend(QLatin1Char('#'));
+            applyColor(QColor(s));
+        });
+        auto onHSV = [this](int) {
+            if (!m_updating)
+                applyColor(QColor::fromHsv(m_hSpin->value(), m_sSpin->value(), m_vSpin->value()));
+        };
+        auto onRGB = [this](int) {
+            if (!m_updating)
+                applyColor(QColor(m_rSpin->value(), m_gSpin->value(), m_bSpin->value()));
+        };
+        connect(m_hSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, onHSV);
+        connect(m_sSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, onHSV);
+        connect(m_vSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, onHSV);
+        connect(m_rSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, onRGB);
+        connect(m_gSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, onRGB);
+        connect(m_bSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, onRGB);
+
+        applyColor(m_color);
+    }
+
+    QColor selectedColor() const { return m_color; }
+};
+
 // Color picker widget: a colored label + "…" button, returns current color name.
 static QWidget *makeColorWidget(const QString &initial, QWidget *parent,
                                  std::function<void(const QString &)> onChange) {
@@ -125,11 +347,13 @@ static QWidget *makeColorWidget(const QString &initial, QWidget *parent,
         onChange(edit->text());
     });
     QObject::connect(btn, &QPushButton::clicked, w, [edit, onChange, w]() {
-        const QColor c = QColorDialog::getColor(QColor(edit->text()), w,
-                                                 QStringLiteral("Choose Color"));
-        if (c.isValid()) {
-            edit->setText(c.name());
-            onChange(c.name());
+        ColorPickerDialog dlg(QColor(edit->text()), w);
+        if (dlg.exec() == QDialog::Accepted) {
+            const QColor c = dlg.selectedColor();
+            if (c.isValid()) {
+                edit->setText(c.name());
+                onChange(c.name());
+            }
         }
     });
     return w;
@@ -1953,3 +2177,5 @@ void GraphCanvas::closeEvent(QCloseEvent *event) {
     graphWindow  = nullptr;
     QTimer::singleShot(0, [gw]() { gw->canvasFrm = nullptr; });
 }
+
+#include "graphcanvas.moc"
