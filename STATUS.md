@@ -56,7 +56,7 @@
 - **New graph from canvas** — File > New pre-populates `digraph G {}` and auto-renders
   an empty canvas; right-click canvas to add nodes. Default node size 72×48 (0.75in×0.5in
   at 96 DPI). Scene fully repainted after deletion. fitInView after F5 uses
-  itemsBoundingRect with 20pt padding. Not yet fully visually tested.
+  itemsBoundingRect with 20pt padding. Confirmed working.
 - **Edge label sync** — double-clicking an EdgeLabelItem opens QInputDialog; syncs
   label= back to DOT via undo command. Not yet visually tested.
 
@@ -81,10 +81,9 @@ Right-click empty canvas → "Create Node Here" implemented. Not yet visually te
 
 ## Next session tasks (priority order)
 
-1. **Visual test: File > New** — verify node default size (72×48), no artifacts on delete, fitInView after F5, Ctrl+Q confirmation dialog.
-2. **Visual test: record/Mrecord** — nested `{A | {B | C} | D}` renders with correct vertical sub-cells.
-3. **Visual test: edge label** — double-click edge label, edit text, DOT label= updates, Ctrl+Z restores.
-4. **Visual test: Ctrl+W / Ctrl+Shift+W / Ctrl+Q** — verify close shortcuts work.
+1. **Visual test: record/Mrecord** — nested `{A | {B | C} | D}` renders with correct vertical sub-cells.
+2. **Visual test: edge label** — double-click edge label, edit text, DOT label= updates, Ctrl+Z restores.
+3. **Visual test: Ctrl+W / Ctrl+Shift+W** — verify close shortcuts work.
 
 ---
 
