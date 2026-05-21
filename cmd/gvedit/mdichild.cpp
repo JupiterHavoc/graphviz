@@ -210,17 +210,10 @@ void MdiChild::onRequestManualLayout() {
   QComboBox *cb = parentFrm->settingsDialog()
                       ->findChild<QComboBox *>(QStringLiteral("cbLayout"));
   if (!cb || cb->currentText() == QStringLiteral("manual")) return;
-  const auto ret = QMessageBox::question(
-      parentFrm, tr("Preserve Node Positions"),
-      tr("You moved a node. Switch to 'manual' layout to preserve positions "
-         "when re-rendering? (uses neato with pinned positions)"),
-      QMessageBox::Yes | QMessageBox::No);
-  if (ret == QMessageBox::Yes) {
-    const int idx = cb->findText(QStringLiteral("manual"));
-    if (idx >= 0) {
-      cb->setCurrentIndex(idx);
-      layoutIdx = idx;
-      if (canvasFrm) canvasFrm->setLayoutIndicator(QStringLiteral("manual"));
-    }
+  const int idx = cb->findText(QStringLiteral("manual"));
+  if (idx >= 0) {
+    cb->setCurrentIndex(idx);
+    layoutIdx = idx;
+    if (canvasFrm) canvasFrm->setLayoutIndicator(QStringLiteral("manual"));
   }
 }

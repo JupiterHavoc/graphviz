@@ -623,7 +623,7 @@ QVariant NodeItem::itemChange(GraphicsItemChange change, const QVariant &value) 
 }
 
 void NodeItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event) {
-    if (m_canvas) m_canvas->editNodeLabel(this);
+    if (m_canvas) m_canvas->editNodeProperties(this);
     QGraphicsItem::mouseDoubleClickEvent(event);
 }
 
@@ -631,7 +631,6 @@ void NodeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
     if (!m_canvas) return;
     setSelected(true);
     QMenu menu;
-    QAction *editLabelAct = menu.addAction(QStringLiteral("Edit Label..."));
     QAction *propsAct     = menu.addAction(QStringLiteral("Properties..."));
     menu.addSeparator();
     QAction *connectAct   = menu.addAction(QStringLiteral("Connect to..."));
@@ -640,9 +639,7 @@ void NodeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
 
     QAction *chosen = menu.exec(event->screenPos());
     if (!chosen) return;
-    if (chosen == editLabelAct) {
-        m_canvas->editNodeLabel(this);
-    } else if (chosen == propsAct) {
+    if (chosen == propsAct) {
         m_canvas->editNodeProperties(this);
     } else if (chosen == connectAct) {
         m_canvas->startConnecting(this);
@@ -725,7 +722,7 @@ QVariant EdgeLabelItem::itemChange(GraphicsItemChange change, const QVariant &va
 }
 
 void EdgeLabelItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event) {
-    if (m_canvas && m_edge) m_canvas->editEdgeLabel(m_edge);
+    if (m_canvas && m_edge) m_canvas->editEdgeProperties(m_edge);
     QGraphicsItem::mouseDoubleClickEvent(event);
 }
 
@@ -733,11 +730,9 @@ void EdgeLabelItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
     if (!m_canvas || !m_edge) return;
     setSelected(true);
     QMenu menu;
-    QAction *editAct  = menu.addAction(QStringLiteral("Edit Label..."));
     QAction *propsAct = menu.addAction(QStringLiteral("Edge Properties..."));
     QAction *chosen   = menu.exec(event->screenPos());
-    if (chosen == editAct)  m_canvas->editEdgeLabel(m_edge);
-    else if (chosen == propsAct) m_canvas->editEdgeProperties(m_edge);
+    if (chosen == propsAct) m_canvas->editEdgeProperties(m_edge);
 }
 
 // Returns the point where `line` crosses a side of `rect`, or `fallback` if
@@ -879,19 +874,21 @@ void EdgeItem::drawArrowTip(QPainter *painter, const QPointF &tip,
     }
 }
 
+void EdgeItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event) {
+    if (m_canvas) m_canvas->editEdgeProperties(this);
+    QGraphicsItem::mouseDoubleClickEvent(event);
+}
+
 void EdgeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
     if (!m_canvas) return;
     setSelected(true);
     QMenu menu;
-    QAction *labelAct = menu.addAction(QStringLiteral("Edit Label..."));
     QAction *propsAct = menu.addAction(QStringLiteral("Properties..."));
     menu.addSeparator();
     QAction *delAct   = menu.addAction(QStringLiteral("Delete Edge"));
     QAction *chosen   = menu.exec(event->screenPos());
     if (!chosen) return;
-    if (chosen == labelAct) {
-        m_canvas->editEdgeLabel(this);
-    } else if (chosen == propsAct) {
+    if (chosen == propsAct) {
         m_canvas->editEdgeProperties(this);
     } else if (chosen == delAct) {
         const QString tl = m_tail->label().isEmpty() ? m_tail->name() : m_tail->label();
@@ -1639,17 +1636,6 @@ void GraphCanvas::deleteEdge(EdgeItem *edge) {
 
 // ── property editing ──────────────────────────────────────────────────────────
 
-void GraphCanvas::editNodeLabel(NodeItem *node) {
-    bool ok;
-    const QString v = QInputDialog::getText(this, tr("Edit Label"), tr("Label:"),
-        QLineEdit::Normal, node->label(), &ok);
-    if (!ok || v == node->label()) return;
-    NodeSnapshot before = snapshotNode(node);
-    node->setLabel(v);
-    NodeSnapshot after = snapshotNode(node);
-    pushUndoCommand(new NodePropertyCommand(this, before, after, tr("Edit Node Label")));
-}
-
 void GraphCanvas::editNodeShape(NodeItem *node) {
     // Quick shape — delegate to full properties dialog
     editNodeProperties(node);
@@ -1817,6 +1803,7 @@ void GraphCanvas::editNodeProperties(NodeItem *node) {
     connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     mainLayout->addWidget(tabs);
     mainLayout->addWidget(btns);
+    QTimer::singleShot(0, labelEdit, [labelEdit]() { labelEdit->setFocus(); labelEdit->end(false); });
 
     if (dlg.exec() != QDialog::Accepted) return;
     const NodeSnapshot before = snapshotNode(node);
@@ -1926,6 +1913,7 @@ void GraphCanvas::editEdgeProperties(EdgeItem *edge) {
     connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(btns);
+    QTimer::singleShot(0, labelEdit, [labelEdit]() { labelEdit->setFocus(); labelEdit->end(false); });
     if (dlg.exec() != QDialog::Accepted) return;
     const EdgeSnapshot before = snapshotEdge(edge);
 
@@ -1952,27 +1940,6 @@ void GraphCanvas::editEdgeProperties(EdgeItem *edge) {
     edge->setConstraint  (constraintCheck->isChecked());
     pushUndoCommand(new EdgePropertyCommand(this, before, snapshotEdge(edge)));
     flushWriteBack();
-}
-
-void GraphCanvas::editEdgeLabel(EdgeItem *edge) {
-    bool ok;
-    const QString v = QInputDialog::getText(this, tr("Edit Edge Label"), tr("Label:"),
-        QLineEdit::Normal, edge->edgeLabel(), &ok);
-    if (!ok || v == edge->edgeLabel()) return;
-    const EdgeSnapshot before = snapshotEdge(edge);
-    edge->setEdgeLabel(v);
-    if (!v.isEmpty() && !edge->labelItem()) {
-        auto *lbl = new EdgeLabelItem(v, edge, this);
-        lbl->syncToMidpoint();
-        m_scene->addItem(lbl);
-        edge->setLabelItem(lbl);
-    } else if (v.isEmpty() && edge->labelItem()) {
-        m_scene->removeItem(edge->labelItem());
-        delete edge->labelItem();
-        edge->setLabelItem(nullptr);
-    }
-    pushUndoCommand(new EdgePropertyCommand(this, before, snapshotEdge(edge),
-                                             tr("Edit Edge Label")));
 }
 
 void GraphCanvas::closeEvent(QCloseEvent *event) {

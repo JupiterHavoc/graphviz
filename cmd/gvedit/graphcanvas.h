@@ -184,6 +184,7 @@ public:
                QWidget *) override;
 
 protected:
+    void mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event) override;
     void contextMenuEvent(QGraphicsSceneContextMenuEvent *event) override;
     QVariant itemChange(GraphicsItemChange change, const QVariant &value) override;
 
@@ -246,12 +247,10 @@ public:
     void completeEdge(NodeItem *to);
     void deleteEdge(EdgeItem *edge);
 
-    void editNodeLabel     (NodeItem *node);
     void editNodeShape     (NodeItem *node);
     void editNodePosition  (NodeItem *node);
     void editNodeProperties(NodeItem *node);
     void editEdgeProperties(EdgeItem *edge);
-    void editEdgeLabel     (EdgeItem *edge);
 
     bool    snapEnabled() const { return m_snapEnabled; }
     int     gridSize()    const { return m_gridSize;    }
