@@ -972,7 +972,7 @@ void CanvasView::contextMenuEvent(QContextMenuEvent *event) {
     QAction *chosen = menu.exec(event->globalPos());
     if (!chosen) return;
     if (chosen == createAct) {
-        m_canvas->createNodeAt(mapToScene(event->pos()));
+        m_canvas->createNodeAt(mapToScene(viewport()->rect().center()));
     } else if (chosen == snapAct) {
         m_canvas->setSnapEnabled(snapAct->isChecked());
     } else if (chosen == gridSizeAct) {
@@ -1049,10 +1049,11 @@ void GraphCanvas::showEvent(QShowEvent *event) {
     if (m_firstShow && !m_scene->sceneRect().isEmpty()) {
         m_firstShow = false;
         QTimer::singleShot(0, this, [this]() {
-            m_view->resetTransform();
-            const QRectF r = m_scene->itemsBoundingRect().adjusted(-20, -20, 20, 20);
-            if (!r.isEmpty())
-                m_view->fitInView(r, Qt::KeepAspectRatio);
+            const QRectF items = m_scene->itemsBoundingRect();
+            if (!items.isEmpty()) {
+                m_view->resetTransform();
+                m_view->fitInView(items.adjusted(-20, -20, 20, 20), Qt::KeepAspectRatio);
+            }
         });
     }
 }
@@ -1254,10 +1255,11 @@ void GraphCanvas::loadGraph(Agraph_t *g, bool clearUndoHistory) {
     // resetTransform() clears any zoom the user may have applied previously so
     // fitInView always starts from a clean transform.
     QTimer::singleShot(0, this, [this]() {
-        m_view->resetTransform();
-        const QRectF r = m_scene->itemsBoundingRect().adjusted(-20, -20, 20, 20);
-        if (!r.isEmpty())
-            m_view->fitInView(r, Qt::KeepAspectRatio);
+        const QRectF items = m_scene->itemsBoundingRect();
+        if (!items.isEmpty()) {
+            m_view->resetTransform();
+            m_view->fitInView(items.adjusted(-20, -20, 20, 20), Qt::KeepAspectRatio);
+        }
         m_firstShow = false;
     });
 }
@@ -1586,7 +1588,7 @@ void GraphCanvas::createNodeAt(const QPointF &scenePos) {
     QString name;
     do { name = QStringLiteral("node%1").arg(++m_nodeCounter); }
     while (m_nodeItems.contains(name));
-    constexpr qreal w = 0.75 * 72.0, h = 0.5 * 72.0;  // DOT default: 0.75 in × 0.5 in at 72 pts/inch
+    constexpr qreal w = 0.75 * 96.0, h = 0.5 * 96.0;  // DOT default: 0.75 in × 0.5 in at 96 DPI
     NodeSnapshot s;
     s.name  = name;    s.label = name;
     s.shape = QStringLiteral("ellipse");
