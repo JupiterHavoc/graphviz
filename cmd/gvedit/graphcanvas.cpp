@@ -1019,6 +1019,7 @@ GraphCanvas::GraphCanvas(QWidget *parent) : QMainWindow(parent) {
     setCentralWidget(m_view);
 
     m_undoStack = new QUndoStack(this);
+    m_undoStack->setUndoLimit(100);
 
     QMenu *editMenu = menuBar()->addMenu(tr("Edit"));
     QAction *undoAct = m_undoStack->createUndoAction(this, tr("Undo"));
