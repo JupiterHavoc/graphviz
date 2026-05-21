@@ -972,7 +972,7 @@ void CanvasView::contextMenuEvent(QContextMenuEvent *event) {
     QAction *chosen = menu.exec(event->globalPos());
     if (!chosen) return;
     if (chosen == createAct) {
-        m_canvas->createNodeAt(mapToScene(viewport()->rect().center()));
+        m_canvas->createNodeAt(mapToScene(event->pos()));
     } else if (chosen == snapAct) {
         m_canvas->setSnapEnabled(snapAct->isChecked());
     } else if (chosen == gridSizeAct) {
