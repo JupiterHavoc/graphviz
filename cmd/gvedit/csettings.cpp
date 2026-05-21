@@ -19,7 +19,6 @@
 #include "qfiledialog.h"
 #include "qmessagebox.h"
 #include "string.h"
-#include <QTemporaryFile>
 #include <QtWidgets>
 #include <cgraph/rdr.h>
 #include <cstdlib>
@@ -114,8 +113,10 @@ QString stripFileExtension(const QString &fileName) {
   return fileName.left(fileName.lastIndexOf(u'.', fileName.size() - 1));
 }
 
+extern "C" lt_symlist_t lt_preloaded_symbols[];
+
 CFrmSettings::CFrmSettings() {
-  this->gvc = gvContext();
+  this->gvc = gvContextPlugins(lt_preloaded_symbols, DEMAND_LOADING);
   Ui_Dialog tempDia;
   tempDia.setupUi(this);
   graph = nullptr;
@@ -272,16 +273,21 @@ void CFrmSettings::saveSlot() {
 
 bool CFrmSettings::loadGraph(MdiChild *m) {
   if (graph) {
+    gvFreeLayout(gvc, graph);
     agclose(graph);
     graph = nullptr;
   }
   graphData.clear();
+  if (m->canvasFrm)
+    m->canvasFrm->flushWriteBack();
   graphData.append(m->toPlainText());
   setActiveWindow(m);
+
   return true;
 }
 
 bool CFrmSettings::createLayout() {
+  if (!gvc) return false;
   rdr_t rdr;
   // first attach attributes to graph
   int _pos = graphData.indexOf(tr("{"));
@@ -302,48 +308,72 @@ bool CFrmSettings::createLayout() {
     return false;
   }
   Agraph_t *G = this->graph;
-  QString layout;
 
-  layout = WIDGET(QComboBox, cbLayout)->currentText();
+  // Force 96 DPI so the SVG viewBox matches screen resolution (default is 72).
+  char dpiKey[] = "dpi";
+  char dpiVal[] = "96";
+  agattr(G, AGRAPH, dpiKey, dpiVal);
+  agset(G, dpiKey, dpiVal);
 
-  gvLayout(gvc, G, layout.toUtf8().constData()); /* library function */
+  const QString layout = WIDGET(QComboBox, cbLayout)->currentText();
+
+  char posKey[] = "pos";
+  if (layout != QLatin1String("manual")) {
+    // Strip any pinned positions so the engine always computes a fresh layout.
+    for (Agnode_t *n = agfstnode(G); n; n = agnxtnode(G, n)) {
+      char *pv = agget(n, posKey);
+      if (pv && pv[0]) agset(n, posKey, const_cast<char *>(""));
+    }
+    gvLayout(gvc, G, layout.toUtf8().constData());
+  } else {
+    // "manual" layout: use nop2 (neato -n2) — reads pos attrs, only routes edges,
+    // never moves nodes. Strip any obviously corrupt pos values first to prevent
+    // the bounding-box cascade bug.
+    for (Agnode_t *n = agfstnode(G); n; n = agnxtnode(G, n)) {
+      char *pv = agget(n, posKey);
+      if (pv && pv[0]) {
+        double px = 0.0, py = 0.0;
+        if (std::sscanf(pv, "%lf,%lf", &px, &py) == 2 &&
+            (std::fabs(px) > 100000.0 || std::fabs(py) > 100000.0)) {
+          agset(n, posKey, const_cast<char *>(""));
+        }
+      }
+    }
+    gvLayout(gvc, G, "nop2");
+  }
   return true;
 }
 
-static QString buildTempFile() {
-  QTemporaryFile tempFile;
-  tempFile.setAutoRemove(false);
-  tempFile.open();
-  QString a = tempFile.fileName();
-  return a;
-}
+void CFrmSettings::doPreview() {
+  if (!graph || !gvc) return;
 
-void CFrmSettings::doPreview(const QString &fileName) {
-  if (getActiveWindow()->previewFrm != nullptr) {
-    getActiveWindow()->parentFrm->mdiArea->removeSubWindow(
-        getActiveWindow()->previewFrm->subWindowRef);
-    getActiveWindow()->previewFrm = nullptr;
-  }
+  MdiChild *win = getActiveWindow();
 
-  if (fileName.isNull() ||
-      !getActiveWindow()->loadPreview(fileName)) { // create preview
-    QString prevFile(buildTempFile());
-    gvRenderFilename(gvc, graph, "png", prevFile.toUtf8().constData());
-    getActiveWindow()->loadPreview(prevFile);
+  // Render SVG in-memory and push directly to the preview widget — no temp files.
+  char *buf = nullptr;
+  size_t len = 0;
+  if (gvRenderData(gvc, graph, "svg", &buf, &len) == 0 && buf && len > 0) {
+    win->loadPreview(QByteArray(buf, static_cast<qsizetype>(len)));
+  } else {
+    qWarning("doPreview: gvRenderData returned empty SVG (buf=%p len=%zu)", buf, len);
   }
+  if (buf) gvFreeRenderData(buf);
+
+  win->loadInteractive(graph);
+  const QString layout = WIDGET(QComboBox, cbLayout)->currentText();
+  if (win->canvasFrm)
+    win->canvasFrm->setLayoutIndicator(layout);
 }
 
 bool CFrmSettings::renderLayout() {
   if (!graph)
     return false;
-  QString sfx = WIDGET(QComboBox, cbExtension)->currentText();
-  QString fileName(WIDGET(QLineEdit, leOutput)->text());
+  const QString sfx      = WIDGET(QComboBox, cbExtension)->currentText();
+  const QString rawName  = WIDGET(QLineEdit, leOutput)->text();
 
-  if (fileName.isEmpty() || sfx == QLatin1String("NONE"))
-    doPreview(QString());
-  else {
-    fileName = stripFileExtension(fileName);
-    fileName = fileName + QLatin1Char('.') + sfx;
+  // File output (optional — skipped when extension is NONE or no name given).
+  if (!rawName.isEmpty() && sfx != QLatin1String("NONE")) {
+    QString fileName = stripFileExtension(rawName) + QLatin1Char('.') + sfx;
     if (fileName != activeWindow->outputFile)
       activeWindow->outputFile = fileName;
 
@@ -352,24 +382,20 @@ bool CFrmSettings::renderLayout() {
 #else
     if (!fileName.contains(u'/'))
 #endif
-    { // no directory info => can we create/write the file?
+    {
       QFile outf(fileName);
       if (!outf.open(QIODevice::WriteOnly)) {
-        QString pathName = QDir::homePath();
-        pathName.append(u'/').append(fileName);
-        fileName = QDir::toNativeSeparators(pathName);
-        const QString msg =
-            QStringLiteral("Output written to %1\n").arg(fileName);
-        errorPipe(msg.toLatin1().data());
+        fileName = QDir::toNativeSeparators(QDir::homePath() + u'/' + fileName);
+        errorPipe(QStringLiteral("Output written to %1\n").arg(fileName).toLatin1().data());
       }
     }
 
     if (gvRenderFilename(gvc, graph, sfx.toUtf8().constData(),
                          fileName.toUtf8().constData()))
       return false;
-
-    doPreview(fileName);
   }
+
+  doPreview();  // always render SVG preview via gvRenderData()
   return true;
 }
 
@@ -402,11 +428,39 @@ void CFrmSettings::saveContent() {
 }
 
 int CFrmSettings::drawGraph() {
+  if (m_rendering) return QDialog::Rejected;
+
+  // Warn only when the user has actually dragged nodes in this session and is
+  // switching away from manual — not when the file merely has pre-existing pos=.
+  const QString chosenLayout = WIDGET(QComboBox, cbLayout)->currentText();
+  MdiChild *activeWin = getActiveWindow();
+  const bool userMovedNode = activeWin && activeWin->canvasFrm
+                             && activeWin->canvasFrm->m_userMovedNode;
+  if (chosenLayout != QLatin1String("manual") && userMovedNode) {
+    if (QMessageBox::warning(this,
+            tr("Recalculate Layout?"),
+            tr("You have manually placed nodes this session.\n"
+               "Switching to \"%1\" will recalculate all positions and discard them.\n\n"
+               "Continue?").arg(chosenLayout),
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No) != QMessageBox::Yes) {
+      return QDialog::Rejected;
+    }
+  }
+
+  m_rendering = true;
+
   if (createLayout() && renderLayout()) {
     getActiveWindow()->settingsSet = false;
   }
+  if (gvc && graph) {
+    gvFreeLayout(gvc, graph);
+    agclose(graph);
+    graph = nullptr;
+  }
   agreseterrors();
 
+  m_rendering = false;
   return QDialog::Accepted;
 }
 

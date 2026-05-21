@@ -1,0 +1,127 @@
+# gvedit Development Status
+
+## Status: FEATURE COMPLETE
+
+## Last updated: 2026-05-21 (session 4)
+
+---
+
+## What is working
+
+- **Interactive canvas** — nodes and edges render, are draggable, have right-click
+  context menus (Properties, Connect, Delete for nodes; Properties, Delete for edges).
+  Double-click opens Properties dialog directly. Properties dialog auto-focuses the
+  label field with cursor at end. Confirmed working.
+- **Edge arrowheads** — drawn at node border (lineRectBorder intersection), visible
+  and using the DOT arrowhead style attribute.
+- **Edge label dragging** — labels are movable.
+- **Node/edge property dialogs** — full appearance, geometry, and meta tabs for
+  nodes; color, style, arrowhead, weight for edges.
+- **record/Mrecord canvas rendering** — pipe-separated fields drawn with divider
+  lines; port syntax stripped; nested braces unwrapped; rounded corners for Mrecord.
+  Recursive sub-cell layout (vertical flip on `{}` nesting) implemented and confirmed
+  working: nested `{A | {B | C} | D}` renders with correct vertical sub-cells.
+- **Canvas → editor write-back** — moving a node updates the DOT text in the
+  editor immediately (150 ms debounce). pos values outside ±10000 pts are rejected.
+  Width/height are never written back (layout engine owns those values).
+- **No auto-save** — canvas changes update only the in-memory editor text and set
+  the modified flag ([*] in title). File is written only on explicit File > Save.
+- **Modified indicator** — title bar [*] asterisk appears after any canvas change;
+  closing a modified document prompts to save.
+- **Manual layout mode** — uses nop2 (neato -n2): reads pos attrs, routes edges,
+  never moves nodes. Significantly faster than full neato.
+- **Engine switching** — engine dropdown is respected exactly; no auto-switch on
+  file open. Engine silently switches to manual when user drags a node (no prompt).
+  Confirmed working.
+- **ImageViewer** — SVG preview widget reuses its subwindow across renders; SVG
+  bytes are cached in memory (no temp-file dependency).
+- **GVC context cleanup** — gvFreeLayout() called before agclose() in all paths.
+- **Re-entrancy guard** — m_rendering flag in drawGraph() prevents concurrent calls.
+- **DPI=96** — set on graph before gvLayout so SVG viewBox matches screen resolution.
+  Confirmed: preview and canvas both render at correct scale.
+- **Write-back coordinate stability** — dragging a node then pressing F5 three times
+  with manual/nop2 produces no position drift. Confirmed stable.
+- **No white screen on repeated F5** — gvFreeLayout() ordering and m_rendering guard
+  confirmed working across three successive renders.
+- **Standalone DLL bundle** — all MSYS2 transitive DLL deps copied next to
+  gvedit.exe; runs without MSYS2 on PATH.
+- **Remembered file dialog folder** — last-used dir saved in QSettings; defaults
+  to Documents on first run.
+- **Close / Close All in File menu** — close active or all MDI subwindows with
+  save prompts.
+- **Keyboard shortcuts** — Ctrl+W (Close), Ctrl+Shift+W (Close All), Ctrl+Q (Quit)
+  wired and confirmed. Exit (Ctrl+Q / File > Exit) prompts confirmation dialog before
+  closing. Ctrl+W and Ctrl+Shift+W visually tested and confirmed working.
+- **Canvas undo/redo** — QUndoStack with 7 command types: MoveNode, NodeProperty,
+  EdgeProperty, CreateNode, DeleteNode, CreateEdge, DeleteEdge. Ctrl+Z/Ctrl+Y wired.
+  Edit menu in canvas subwindow shows Undo/Redo with action name. Delete key deletes
+  selected items. Stack survives F5 re-renders. Confirmed working.
+- **New graph from canvas** — File > New pre-populates `digraph G {}` and auto-renders
+  an empty canvas; right-click canvas to add nodes. Default node size 72×48 (0.75in×0.5in
+  at 96 DPI). Scene fully repainted after deletion. fitInView after F5 uses
+  itemsBoundingRect with 20pt padding. Confirmed working.
+- **Edge label sync** — double-clicking an EdgeLabelItem opens Properties dialog;
+  label= synced back to DOT via undo command. Confirmed working.
+- **Custom color picker** — GradientBox (2D sat/val) + HueBar + hex/HSV/RGB fields,
+  all synced via single applyColor() gate with m_updating guard. Replaces
+  QColorDialog::getColor() which had an internal Qt bug where gradient palette clicks
+  updated HSV sliders but not hex/RGB fields. Confirmed working.
+
+---
+
+## What is broken / unverified
+
+*(No known bugs or unverified features.)*
+
+---
+
+## Deferred / not yet implemented
+
+*(Nothing currently deferred.)*
+
+---
+
+## Architecture (as implemented)
+
+```
+CFrmSettings::drawGraph()
+  └─ [if user moved nodes this session and switching away from manual: warn in drawGraph]
+  └─ createLayout()         — agmemread(), strip pos (non-manual) or nop2 (manual)
+  └─ renderLayout()         — optional gvRenderFilename() to file
+       └─ doPreview()       — gvRenderData() → QByteArray → loadPreview()
+                            — loadInteractive(graph) → GraphCanvas::loadGraph()
+  └─ gvFreeLayout() + agclose() + graph=nullptr
+```
+
+## Key invariants
+
+- `gvFreeLayout()` MUST be called before `agclose()` — GVC context invariant.
+- `EdgeLabelItem::detach()` before `m_scene->clear()` — use-after-free prevention.
+- `m_rendering` guard in `drawGraph()` — prevents re-entrant render calls.
+- `writeBack()` never calls `save()` — disk writes only on explicit user action.
+- `width`/`height` never written back — layout engine owns node dimensions.
+- `m_userMovedNode` session flag — only true after actual user drag; resets on
+  new canvas (new file). Silently triggers switch to manual layout.
+- `m_undoStack->clear()` called ONLY on the first `loadGraph()` for a new canvas
+  (`MdiChild::loadInteractive` passes `clearUndoHistory=true` only when `canvasFrm==nullptr`).
+  Subsequent F5 re-renders pass `clearUndoHistory=false` — history survives.
+  `writeBack()` → `MdiChild::onDotUpdated()` → `setPlainText()` does NOT clear the
+  canvas undo stack (only clears QTextEdit's internal undo).
+
+---
+
+## Files modified (gvedit subsystem)
+
+| File | Summary of changes |
+|------|-------------------|
+| `cmd/gvedit/csettings.cpp` | nop2 for manual, DPI=96, re-entrancy guard, session-aware layout warning, engine switching fix |
+| `cmd/gvedit/csettings.h` | m_rendering member |
+| `cmd/gvedit/graphcanvas.cpp` | arrowheads, record/Mrecord rendering, bb/pos sanity checks, write-back fixes, m_userMovedNode, undo/redo (7 command classes), record vertical layout, edge label sync, custom color picker (GradientBox/HueBar/ColorPickerDialog) |
+| `cmd/gvedit/graphcanvas.h` | m_userHasMoved, m_userMovedNode, m_loading, NodeSnapshot, EdgeSnapshot, QUndoStack, 7 undo command friend declarations |
+| `cmd/gvedit/imageviewer.cpp` | SVG caching, fitToViewport |
+| `cmd/gvedit/mainwindow.cpp` | remembered dir, fixed Open filter, Close/CloseAll in File menu, Ctrl+W/Ctrl+Shift+W shortcuts, File > New auto-render |
+| `cmd/gvedit/mdichild.cpp` | remembered dir, onDotUpdated slot (modified flag after canvas write-back), newFile() pre-populates digraph G {} |
+| `cmd/gvedit/mdichild.h` | onDotUpdated slot declaration |
+
+## Git
+Last commit: `(pending)` — "gvedit: interactive canvas feature complete"

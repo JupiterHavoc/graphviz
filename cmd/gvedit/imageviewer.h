@@ -10,20 +10,12 @@
 
 #pragma once
 
-#define QT_NO_PRINTER 1
-
-#include <QtWidgets>
 #include <QMainWindow>
-#include <QPrinter>
+#include <QScrollArea>
+#include <QtSvgWidgets/QSvgWidget>
 
-QT_BEGIN_NAMESPACE
-class QAction;
-class QLabel;
-class QMenu;
-class QScrollArea;
-class QScrollBar;
 class MdiChild;
-QT_END_NAMESPACE
+class QMdiSubWindow;
 
 class ImageViewer : public QMainWindow
 {
@@ -31,47 +23,20 @@ class ImageViewer : public QMainWindow
 
 public:
     ImageViewer();
-    MdiChild* graphWindow;
-    QMdiSubWindow* subWindowRef; //reference to its wrapping sub window
+    MdiChild      *graphWindow  = nullptr;
+    QMdiSubWindow *subWindowRef = nullptr;
+
 public slots:
-    bool open(const QString &fileName);
-    void print();
-    void zoomIn();
-    void zoomOut();
-    void normalSize();
-    void fitToWindow();
-    void about();
+    bool loadSVG(const QByteArray &svgData);
 
-
-private slots:
+protected:
+    void closeEvent(QCloseEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
-    void createActions();
-    void createMenus();
-    void updateActions();
-    void scaleImage(double factor);
-    void adjustScrollBar(QScrollBar *scrollBar, double factor);
+    void fitToViewport();
 
-    QLabel *imageLabel;
-    QScrollArea *scrollArea;
-    double scaleFactor;
-
-#ifndef QT_NO_PRINTER
-    QPrinter printer;
-#endif
-
-    QAction *openAct;
-    QAction *printAct;
-    QAction *exitAct;
-    QAction *zoomInAct;
-    QAction *zoomOutAct;
-    QAction *normalSizeAct;
-    QAction *fitToWindowAct;
-    QAction *aboutAct;
-    QAction *aboutQtAct;
-
-    QMenu *viewMenu;
-	protected:
-        void closeEvent(QCloseEvent *event);
-
+    QScrollArea *m_scrollArea;
+    QSvgWidget  *m_svgWidget;
+    QByteArray   m_svgData;   // cached SVG bytes — survives temp-file deletion
 };

@@ -1,7 +1,7 @@
 if(NOT WITH_GVEDIT STREQUAL "OFF")
-  find_package(Qt6 COMPONENTS Core PrintSupport Widgets)
+  find_package(Qt6 COMPONENTS Core PrintSupport Svg SvgWidgets Widgets)
   if(Qt6_FOUND)
-    set(QT_LIBS Qt6::Core Qt6::PrintSupport Qt6::Widgets)
+    set(QT_LIBS Qt6::Core Qt6::PrintSupport Qt6::Svg Qt6::SvgWidgets Qt6::Widgets)
   else()
     find_package(Qt5 COMPONENTS Core PrintSupport Widgets)
     if(Qt5_FOUND)
@@ -25,13 +25,15 @@ if(NOT WITH_GVEDIT STREQUAL "OFF")
 endif()
 
 if(WITH_GVEDIT)
-  add_executable(gvedit
+  add_executable(gvedit WIN32
     csettings.cpp
+    graphcanvas.cpp
     imageviewer.cpp
     main.cpp
     mainwindow.cpp
     mdi.qrc
     mdichild.cpp
+    ../../cmd/dot/dot_builtins.cpp
   )
 
   set_target_properties(gvedit PROPERTIES
@@ -65,6 +67,14 @@ if(WITH_GVEDIT)
     cdt
     cgraph
     gvc
+    gvplugin_core
+    gvplugin_dot_layout
+    gvplugin_neato_layout
+    gvplugin_gd
+    gvplugin_pango
+    gvplugin_kitty
+    gvplugin_vt
+    gvplugin_webp
     util
   )
 
@@ -73,6 +83,13 @@ if(WITH_GVEDIT)
   if(EXPAT_FOUND)
     target_include_directories(gvedit SYSTEM PRIVATE ${EXPAT_INCLUDE_DIRS})
     target_link_libraries(gvedit PRIVATE ${EXPAT_LIBRARIES})
+  endif()
+
+  if(WIN32)
+    install(
+      FILES gvedit.bat
+      DESTINATION ${BINARY_INSTALL_DIR}
+    )
   endif()
 
   install(

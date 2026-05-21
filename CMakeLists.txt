@@ -793,10 +793,11 @@ endif()
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # enable LTO in release builds
+option(with_lto "enables link-time optimization in release builds" ON)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT HAVE_IPO)
-if(CMAKE_BUILD_TYPE STREQUAL "Release" OR
-   CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+if(with_lto AND (CMAKE_BUILD_TYPE STREQUAL "Release" OR
+   CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo"))
   if(HAVE_IPO)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
   endif()

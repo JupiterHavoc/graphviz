@@ -10,11 +10,25 @@
 
 #include "config.h"
 
+#include "csettings.h"
 #include "mainwindow.h"
 #include "mdichild.h"
+#include <QSettings>
+#include <QStandardPaths>
 #include <QtGlobal>
 #include <QtWidgets>
 #include <memory>
+
+static QString lastOpenDir() {
+    return QSettings(QStringLiteral("Graphviz"), QStringLiteral("gvedit"))
+        .value(QStringLiteral("lastDir"),
+               QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+        .toString();
+}
+static void saveLastOpenDir(const QString &dir) {
+    QSettings(QStringLiteral("Graphviz"), QStringLiteral("gvedit"))
+        .setValue(QStringLiteral("lastDir"), dir);
+}
 
 MdiChild::MdiChild() {
   setAttribute(Qt::WA_DeleteOnClose);
@@ -32,6 +46,9 @@ void MdiChild::newFile() {
   isUntitled = true;
   curFile = tr("graph%1.gv").arg(sequenceNumber++);
   setWindowTitle(curFile + QLatin1String("[*]"));
+
+  setPlainText(QStringLiteral("digraph G {\n}\n"));
+  document()->setModified(false);
 
   connect(document(), &QTextDocument::contentsChange, this,
           &MdiChild::documentWasModified);
@@ -67,10 +84,14 @@ bool MdiChild::save() {
 }
 
 bool MdiChild::saveAs() {
-  QString fileName = QFileDialog::getSaveFileName(this, tr("Save As"), curFile);
+  const QString startDir = curFile.isEmpty() ? lastOpenDir()
+                                             : QFileInfo(curFile).absolutePath();
+  const QString fileName = QFileDialog::getSaveFileName(
+      this, tr("Save As"), startDir,
+      tr("Graphviz Files (*.gv *.dot);;All Files (*)"));
   if (fileName.isEmpty())
     return false;
-
+  saveLastOpenDir(QFileInfo(fileName).absolutePath());
   return saveFile(fileName);
 }
 
@@ -139,21 +160,60 @@ QString MdiChild::strippedName(const QString &fullFileName) {
   return QFileInfo(fullFileName).fileName();
 }
 
-bool MdiChild::loadPreview(const QString &fileName) {
+bool MdiChild::loadPreview(const QByteArray &svgData) {
   if (previewFrm == nullptr) {
     previewFrm = std::make_unique<ImageViewer>();
     previewFrm->graphWindow = this;
     QMdiSubWindow *s = parentFrm->mdiArea->addSubWindow(previewFrm.get());
-
     s->resize(600, 400);
     s->move(parentFrm->mdiArea->subWindowList().count() * 5,
             parentFrm->mdiArea->subWindowList().count() * 5);
     previewFrm->subWindowRef = s;
   }
-  bool rv = previewFrm->open(fileName);
+  bool rv = previewFrm->loadSVG(svgData);
   if (rv)
     previewFrm->show();
   return rv;
 }
 
+void MdiChild::onDotUpdated(const QString &dot) {
+  // QTextEdit::setPlainText() resets document()->modified to false, so we
+  // must re-assert the modified flag after the call.
+  setPlainText(dot);
+  document()->setModified(true);
+  setWindowModified(true);
+}
+
+void MdiChild::loadInteractive(Agraph_t *g) {
+  bool isNewCanvas = (canvasFrm == nullptr);
+  if (isNewCanvas) {
+    canvasFrm = std::make_unique<GraphCanvas>();
+    canvasFrm->graphWindow = this;
+    QMdiSubWindow *s = parentFrm->mdiArea->addSubWindow(canvasFrm.get());
+    s->resize(640, 480);
+    s->move(parentFrm->mdiArea->subWindowList().count() * 5,
+            parentFrm->mdiArea->subWindowList().count() * 5);
+    canvasFrm->subWindowRef = s;
+    connect(canvasFrm.get(), &GraphCanvas::dotUpdated,
+            this, &MdiChild::onDotUpdated);
+    connect(canvasFrm.get(), &GraphCanvas::requestManualLayout,
+            this, &MdiChild::onRequestManualLayout);
+  }
+  canvasFrm->loadGraph(g, isNewCanvas);
+  canvasFrm->show();
+}
+
 bool MdiChild::firstTime() { return settingsSet; }
+
+void MdiChild::onRequestManualLayout() {
+  if (!parentFrm) return;
+  QComboBox *cb = parentFrm->settingsDialog()
+                      ->findChild<QComboBox *>(QStringLiteral("cbLayout"));
+  if (!cb || cb->currentText() == QStringLiteral("manual")) return;
+  const int idx = cb->findText(QStringLiteral("manual"));
+  if (idx >= 0) {
+    cb->setCurrentIndex(idx);
+    layoutIdx = idx;
+    if (canvasFrm) canvasFrm->setLayoutIndicator(QStringLiteral("manual"));
+  }
+}

@@ -17,6 +17,7 @@ terms of the BSD
 #pragma once
 
 #include "ui_settings.h"
+#include <QLabel>
 #include <QMainWindow>
 #include <QTextStream>
 #include <vector>
@@ -39,6 +40,7 @@ public:
   CMainWindow(const QStringList &files);
   QMdiArea *mdiArea;
   void addFile(const QString &fileName);
+  CFrmSettings *settingsDialog() const { return frmSettings; }
 private slots:
   void slotSettings();
   void slotRun(MdiChild *m = nullptr);
@@ -100,6 +102,7 @@ private:
   QAction *layoutAct;
 
   CFrmSettings *frmSettings;
+  QLabel       *m_layoutStatusLabel = nullptr;
   // menus
   QMenu *mFile;
   QMenu *mEdit;

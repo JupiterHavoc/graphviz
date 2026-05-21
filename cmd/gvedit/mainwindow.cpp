@@ -11,13 +11,27 @@
 #include "config.h"
 
 #include "csettings.h"
+#include "graphcanvas.h"
 #include "mainwindow.h"
 #include "mdichild.h"
+#include <QSettings>
+#include <QStandardPaths>
 #include <QStringList>
 #include <QtWidgets>
 #include <optional>
 #include <qframe.h>
 #include <string_view>
+
+static QString lastOpenDir() {
+    return QSettings(QStringLiteral("Graphviz"), QStringLiteral("gvedit"))
+        .value(QStringLiteral("lastDir"),
+               QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+        .toString();
+}
+static void saveLastOpenDir(const QString &dir) {
+    QSettings(QStringLiteral("Graphviz"), QStringLiteral("gvedit"))
+        .setValue(QStringLiteral("lastDir"), dir);
+}
 
 QTextEdit *globTextEdit;
 
@@ -136,7 +150,12 @@ CMainWindow::CMainWindow(const QStringList &files) {
   setUnifiedTitleAndToolBarOnMac(true);
   QComboBox *cb =
       frmSettings->findChild<QComboBox *>(QStringLiteral("cbLayout"));
-  dfltLayoutIdx = LoadPlugins(*cb, frmSettings->gvc, "layout", {}, "dot");
+  dfltLayoutIdx = LoadPlugins(*cb, frmSettings->gvc, "layout", {QStringLiteral("manual")}, "dot");
+  m_layoutStatusLabel = new QLabel(tr("Layout: ") + cb->currentText(), this);
+  statusBar()->addPermanentWidget(m_layoutStatusLabel);
+  connect(cb, &QComboBox::currentTextChanged, this, [this](const QString &text) {
+    if (m_layoutStatusLabel) m_layoutStatusLabel->setText(tr("Layout: ") + text);
+  });
   cb = frmSettings->findChild<QComboBox *>(QStringLiteral("cbExtension"));
   dfltRenderIdx = LoadPlugins(*cb, frmSettings->gvc, "device", xtra, "png");
   statusBar()->showMessage(tr("Ready"));
@@ -148,6 +167,11 @@ CMainWindow::CMainWindow(const QStringList &files) {
 }
 
 void CMainWindow::closeEvent(QCloseEvent *event) {
+  const auto btn = QMessageBox::question(
+      this, tr("Exit GVEdit"),
+      tr("Are you sure you want to exit? Any unsaved changes will be lost."),
+      QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+  if (btn != QMessageBox::Yes) { event->ignore(); return; }
   mdiArea->closeAllSubWindows();
   if (mdiArea->currentSubWindow()) {
     event->ignore();
@@ -161,6 +185,7 @@ void CMainWindow::slotNew() {
   MdiChild *child = createMdiChild();
   child->newFile();
   child->show();
+  slotRun(child);
 }
 
 void CMainWindow::addFile(const QString &fileName) {
@@ -183,17 +208,13 @@ void CMainWindow::addFile(const QString &fileName) {
 }
 
 void CMainWindow::slotOpen() {
-  QStringList filters{
-      QStringLiteral("*.cpp"),
-      QStringLiteral("*.cxx"),
-      QStringLiteral("*.cc"),
-  };
-
-  QFileDialog fd;
-  fd.setNameFilter(QStringLiteral("XML (*.xml)"));
-  QString fileName = fd.getOpenFileName(this);
-
-  addFile(fileName);
+  const QString fileName = QFileDialog::getOpenFileName(
+      this, tr("Open Graph File"), lastOpenDir(),
+      tr("Graphviz Files (*.gv *.dot *.digraph *.graph);;All Files (*)"));
+  if (!fileName.isEmpty()) {
+    saveLastOpenDir(QFileInfo(fileName).absolutePath());
+    addFile(fileName);
+  }
 }
 
 void CMainWindow::slotSave() {
@@ -401,9 +422,9 @@ void CMainWindow::actions() {
   connect(saveAsAct, &QAction::triggered, this, &CMainWindow::slotSaveAs);
 
   exitAct = new QAction(tr("E&xit"), this);
-  exitAct->setShortcuts(QKeySequence::Quit);
+  exitAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
   exitAct->setStatusTip(tr("Exit the application"));
-  connect(exitAct, &QAction::triggered, qApp, &QApplication::closeAllWindows);
+  connect(exitAct, &QAction::triggered, this, &CMainWindow::close);
 
   cutAct =
       new QAction(QIcon(QStringLiteral(":/images/cut.png")), tr("Cu&t"), this);
@@ -427,11 +448,13 @@ void CMainWindow::actions() {
   connect(pasteAct, &QAction::triggered, this, &CMainWindow::slotPaste);
 
   closeAct = new QAction(tr("Cl&ose"), this);
+  closeAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_W));
   closeAct->setStatusTip(tr("Close the active window"));
   connect(closeAct, &QAction::triggered, mdiArea,
           &QMdiArea::closeActiveSubWindow);
 
   closeAllAct = new QAction(tr("Close &All"), this);
+  closeAllAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
   closeAllAct->setStatusTip(tr("Close all the windows"));
   connect(closeAllAct, &QAction::triggered, mdiArea,
           &QMdiArea::closeAllSubWindows);
@@ -489,7 +512,9 @@ void CMainWindow::menus() {
   mFile->addAction(saveAct);
   mFile->addAction(saveAsAct);
   mFile->addSeparator();
-
+  mFile->addAction(closeAct);
+  mFile->addAction(closeAllAct);
+  mFile->addSeparator();
   mFile->addAction(exitAct);
 
   mEdit->addAction(cutAct);
@@ -555,11 +580,15 @@ void CMainWindow::writeSettings() {
 
 MdiChild *CMainWindow::activeMdiChild() {
   if (QMdiSubWindow *activeSubWindow = mdiArea->activeSubWindow()) {
-    if (activeSubWindow->widget()->inherits("MdiChild"))
-      return qobject_cast<MdiChild *>(activeSubWindow->widget());
-    return qobject_cast<ImageViewer *>(activeSubWindow->widget())->graphWindow;
+    QWidget *w = activeSubWindow->widget();
+    if (w->inherits("MdiChild"))
+      return qobject_cast<MdiChild *>(w);
+    if (auto *gc = qobject_cast<GraphCanvas *>(w))
+      return gc->graphWindow;
+    if (auto *iv = qobject_cast<ImageViewer *>(w))
+      return iv->graphWindow;
   }
-  return 0;
+  return nullptr;
 }
 
 QMdiSubWindow *CMainWindow::findMdiChild(const QString &fileName) {

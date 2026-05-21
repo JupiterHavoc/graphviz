@@ -39,12 +39,12 @@ public:
   GVLAYOUT_API ~GVLayout();
 
   // default copy since we manage resources through movable types
-  GVLAYOUT_API GVLayout(const GVLayout &) = default;
-  GVLAYOUT_API GVLayout &operator=(const GVLayout &) = default;
+  GVLayout(const GVLayout &) = default;
+  GVLayout &operator=(const GVLayout &) = default;
 
   // default move since we manage resources through movable types
-  GVLAYOUT_API GVLayout(GVLayout &&) = default;
-  GVLAYOUT_API GVLayout &operator=(GVLayout &&) = default;
+  GVLayout(GVLayout &&) = default;
+  GVLayout &operator=(GVLayout &&) = default;
 
   // render the layout in the specified format
   GVLAYOUT_API GVRenderData render(const std::string &format) const;

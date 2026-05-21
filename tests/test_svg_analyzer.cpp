@@ -54,7 +54,7 @@ TEST_CASE("SvgAnalyzer",
       } else if (contains_ellipse_shape(shape)) {
         return expected_num_nodes;
       } else {
-        return 0UL;
+        return std::size_t{0};
       }
     }();
     const std::size_t expected_num_lines = 0;
@@ -72,7 +72,7 @@ TEST_CASE("SvgAnalyzer",
           } else if (contains_polygon_shape(shape)) {
             return expected_num_nodes;
           } else {
-            return 0UL;
+            return std::size_t{0};
           }
         }();
     const std::size_t expected_num_polylines = [&]() {
@@ -93,7 +93,7 @@ TEST_CASE("SvgAnalyzer",
                  shape == "fivepoverhang" || shape == "threepoverhang") {
         return expected_num_nodes;
       } else {
-        return 0UL;
+        return std::size_t{0};
       }
     }();
     const std::size_t expected_num_rects = 0;
