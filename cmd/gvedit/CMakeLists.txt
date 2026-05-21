@@ -25,7 +25,7 @@ if(NOT WITH_GVEDIT STREQUAL "OFF")
 endif()
 
 if(WITH_GVEDIT)
-  add_executable(gvedit
+  add_executable(gvedit WIN32
     csettings.cpp
     graphcanvas.cpp
     imageviewer.cpp

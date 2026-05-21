@@ -1586,7 +1586,7 @@ void GraphCanvas::createNodeAt(const QPointF &scenePos) {
     QString name;
     do { name = QStringLiteral("node%1").arg(++m_nodeCounter); }
     while (m_nodeItems.contains(name));
-    constexpr qreal w = 72.0, h = 48.0;  // 0.75 in × 96 DPI, 0.5 in × 96 DPI
+    constexpr qreal w = 0.75 * 72.0, h = 0.5 * 72.0;  // DOT default: 0.75 in × 0.5 in at 72 pts/inch
     NodeSnapshot s;
     s.name  = name;    s.label = name;
     s.shape = QStringLiteral("ellipse");

@@ -1,13 +1,15 @@
 # gvedit Development Status
 
-## Last updated: 2026-05-21 (session 2)
+## Last updated: 2026-05-21 (session 3)
 
 ---
 
 ## What is working
 
 - **Interactive canvas** — nodes and edges render, are draggable, have right-click
-  context menus (edit label, properties, connect, delete).
+  context menus (Properties, Connect, Delete for nodes; Properties, Delete for edges).
+  Double-click opens Properties dialog directly. Properties dialog auto-focuses the
+  label field with cursor at end. Confirmed working.
 - **Edge arrowheads** — drawn at node border (lineRectBorder intersection), visible
   and using the DOT arrowhead style attribute.
 - **Edge label dragging** — labels are movable.
@@ -27,10 +29,8 @@
 - **Manual layout mode** — uses nop2 (neato -n2): reads pos attrs, routes edges,
   never moves nodes. Significantly faster than full neato.
 - **Engine switching** — engine dropdown is respected exactly; no auto-switch on
-  file open. Engine only switches to manual when user explicitly drags a node
-  (m_userMovedNode session flag) and confirms the prompt.
-- **Layout switch warning** — only shown when the user has actually dragged nodes
-  in the current session (m_userMovedNode=true), not from pre-existing pos= in file.
+  file open. Engine silently switches to manual when user drags a node (no prompt).
+  Confirmed working.
 - **ImageViewer** — SVG preview widget reuses its subwindow across renders; SVG
   bytes are cached in memory (no temp-file dependency).
 - **GVC context cleanup** — gvFreeLayout() called before agclose() in all paths.
@@ -57,8 +57,8 @@
   an empty canvas; right-click canvas to add nodes. Default node size 72×48 (0.75in×0.5in
   at 96 DPI). Scene fully repainted after deletion. fitInView after F5 uses
   itemsBoundingRect with 20pt padding. Confirmed working.
-- **Edge label sync** — double-clicking an EdgeLabelItem opens QInputDialog; syncs
-  label= back to DOT via undo command. Not yet visually tested.
+- **Edge label sync** — double-clicking an EdgeLabelItem opens Properties dialog;
+  label= synced back to DOT via undo command. Confirmed working.
 
 ---
 
@@ -82,8 +82,7 @@ Right-click empty canvas → "Create Node Here" implemented. Not yet visually te
 ## Next session tasks (priority order)
 
 1. **Visual test: record/Mrecord** — nested `{A | {B | C} | D}` renders with correct vertical sub-cells.
-2. **Visual test: edge label** — double-click edge label, edit text, DOT label= updates, Ctrl+Z restores.
-3. **Visual test: Ctrl+W / Ctrl+Shift+W** — verify close shortcuts work.
+2. **Visual test: Ctrl+W / Ctrl+Shift+W** — verify close shortcuts work.
 
 ---
 
@@ -91,7 +90,7 @@ Right-click empty canvas → "Create Node Here" implemented. Not yet visually te
 
 ```
 CFrmSettings::drawGraph()
-  └─ [warn if user moved nodes this session and is switching away from manual]
+  └─ [if user moved nodes this session and switching away from manual: warn in drawGraph]
   └─ createLayout()         — agmemread(), strip pos (non-manual) or nop2 (manual)
   └─ renderLayout()         — optional gvRenderFilename() to file
        └─ doPreview()       — gvRenderData() → QByteArray → loadPreview()
@@ -107,7 +106,7 @@ CFrmSettings::drawGraph()
 - `writeBack()` never calls `save()` — disk writes only on explicit user action.
 - `width`/`height` never written back — layout engine owns node dimensions.
 - `m_userMovedNode` session flag — only true after actual user drag; resets on
-  new canvas (new file). Controls engine-switch prompt and warning dialog.
+  new canvas (new file). Silently triggers switch to manual layout.
 - `m_undoStack->clear()` called ONLY on the first `loadGraph()` for a new canvas
   (`MdiChild::loadInteractive` passes `clearUndoHistory=true` only when `canvasFrm==nullptr`).
   Subsequent F5 re-renders pass `clearUndoHistory=false` — history survives.
