@@ -52,8 +52,7 @@
 - **Canvas undo/redo** — QUndoStack with 7 command types: MoveNode, NodeProperty,
   EdgeProperty, CreateNode, DeleteNode, CreateEdge, DeleteEdge. Ctrl+Z/Ctrl+Y wired.
   Edit menu in canvas subwindow shows Undo/Redo with action name. Delete key deletes
-  selected items. Stack survives F5 re-renders (history cleared only on initial canvas
-  creation, preserved on subsequent renders). Not yet visually tested.
+  selected items. Stack survives F5 re-renders. Confirmed working.
 - **New graph from canvas** — File > New pre-populates `digraph G {}` and auto-renders
   an empty canvas; right-click canvas to add nodes. Not yet visually tested.
 - **Edge label sync** — double-clicking an EdgeLabelItem opens QInputDialog; syncs
@@ -80,12 +79,10 @@ Right-click empty canvas → "Create Node Here" implemented. Not yet visually te
 
 ## Next session tasks (priority order)
 
-1. **Visual test: undo/redo** — drag nodes, press F5, confirm Ctrl+Z still undos
-   the moves (stack survives re-render). Drag 10+ nodes to confirm no limit at 5.
-2. **Visual test: File > New** — empty canvas opens, right-click creates node, Ctrl+Z removes it.
-3. **Visual test: record/Mrecord** — nested `{A | {B | C} | D}` renders with correct vertical sub-cells.
-4. **Visual test: edge label** — double-click edge label, edit text, DOT label= updates, Ctrl+Z restores.
-5. **Visual test: Ctrl+W / Ctrl+Shift+W / Ctrl+Q** — verify close shortcuts work.
+1. **Visual test: File > New** — empty canvas opens, right-click creates node, Ctrl+Z removes it.
+2. **Visual test: record/Mrecord** — nested `{A | {B | C} | D}` renders with correct vertical sub-cells.
+3. **Visual test: edge label** — double-click edge label, edit text, DOT label= updates, Ctrl+Z restores.
+4. **Visual test: Ctrl+W / Ctrl+Shift+W / Ctrl+Q** — verify close shortcuts work.
 
 ---
 
@@ -133,4 +130,4 @@ CFrmSettings::drawGraph()
 
 ## Git
 Last commit: `5fc7d780d` — "gvedit: add undo debug logging, Ctrl+W/Ctrl+Shift+W shortcuts, update docs"
-(pending commit: fix undo stack clearing on F5 re-render)
+Pending commit: update STATUS.md (undo confirmed working)
