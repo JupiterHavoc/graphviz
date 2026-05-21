@@ -1012,21 +1012,7 @@ void CanvasView::keyPressEvent(QKeyEvent *event) {
 
 // ── GraphCanvas ───────────────────────────────────────────────────────────────
 
-static void undoLogHandler(QtMsgType type, const QMessageLogContext &,
-                            const QString &msg) {
-    static QFile logFile(QStringLiteral("C:/Temp/gvedit_undo_log.txt"));
-    static bool opened = false;
-    if (!opened) { opened = logFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate); }
-    if (opened && msg.contains(QLatin1String("Canvas undo"))) {
-        QTextStream(&logFile) << msg << "\n";
-        logFile.flush();
-    }
-    // Also forward to default (debugger / stderr)
-    if (type == QtFatalMsg) abort();
-}
-
 GraphCanvas::GraphCanvas(QWidget *parent) : QMainWindow(parent) {
-    qInstallMessageHandler(undoLogHandler);
     m_scene = new QGraphicsScene(this);
     m_view  = new CanvasView(m_scene, this, this);
     m_view->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
@@ -1035,11 +1021,6 @@ GraphCanvas::GraphCanvas(QWidget *parent) : QMainWindow(parent) {
 
     m_undoStack = new QUndoStack(this);
     m_undoStack->setUndoLimit(100);
-    connect(m_undoStack, &QUndoStack::indexChanged, this, [this](int idx) {
-        qDebug("Canvas undo: indexChanged → %d  (count=%d, canUndo=%d, canRedo=%d)",
-               idx, m_undoStack->count(),
-               (int)m_undoStack->canUndo(), (int)m_undoStack->canRedo());
-    });
 
     QMenu *editMenu = menuBar()->addMenu(tr("Edit"));
     QAction *undoAct = m_undoStack->createUndoAction(this, tr("Undo"));
@@ -1077,10 +1058,10 @@ void GraphCanvas::showEvent(QShowEvent *event) {
     }
 }
 
-void GraphCanvas::loadGraph(Agraph_t *g) {
+void GraphCanvas::loadGraph(Agraph_t *g, bool clearUndoHistory) {
     m_loading = true;
-    qDebug("Canvas undo: CLEAR in loadGraph() — had %d commands", m_undoStack->count());
-    m_undoStack->clear();
+    if (clearUndoHistory)
+        m_undoStack->clear();
     // Break EdgeItem ↔ EdgeLabelItem cross-references before clearing the scene.
     // QGraphicsScene::clear() deletes items in arbitrary order; without this,
     // an EdgeLabelItem whose m_edge was already deleted will be accessed via
@@ -1286,11 +1267,7 @@ void GraphCanvas::scheduleWriteBack() { m_writeTimer->start(150); }
 void GraphCanvas::flushWriteBack()    { m_writeTimer->stop(); writeBack(); }
 
 void GraphCanvas::pushUndoCommand(QUndoCommand *cmd) {
-    qDebug("Canvas undo: push '%s'  (before: count=%d, idx=%d)",
-           qPrintable(cmd->text()), m_undoStack->count(), m_undoStack->index());
     m_undoStack->push(cmd);
-    qDebug("Canvas undo:           (after:  count=%d, idx=%d)",
-           m_undoStack->count(), m_undoStack->index());
 }
 
 // ── Internal scene helpers (used by undo commands) ────────────────────────────

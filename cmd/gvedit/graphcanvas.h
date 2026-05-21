@@ -232,7 +232,7 @@ class GraphCanvas : public QMainWindow {
 public:
     explicit GraphCanvas(QWidget *parent = nullptr);
 
-    void loadGraph(Agraph_t *g);
+    void loadGraph(Agraph_t *g, bool clearUndoHistory = true);
 
     void scheduleWriteBack();
     void writeBack();

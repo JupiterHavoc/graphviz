@@ -1,6 +1,6 @@
 # gvedit Development Status
 
-## Last updated: 2026-05-21
+## Last updated: 2026-05-21 (session 2)
 
 ---
 
@@ -52,7 +52,8 @@
 - **Canvas undo/redo** — QUndoStack with 7 command types: MoveNode, NodeProperty,
   EdgeProperty, CreateNode, DeleteNode, CreateEdge, DeleteEdge. Ctrl+Z/Ctrl+Y wired.
   Edit menu in canvas subwindow shows Undo/Redo with action name. Delete key deletes
-  selected items. **BUG: stack clearing after ~5 steps — see open bugs below.**
+  selected items. Stack survives F5 re-renders (history cleared only on initial canvas
+  creation, preserved on subsequent renders). Not yet visually tested.
 - **New graph from canvas** — File > New pre-populates `digraph G {}` and auto-renders
   an empty canvas; right-click canvas to add nodes. Not yet visually tested.
 - **Edge label sync** — double-clicking an EdgeLabelItem opens QInputDialog; syncs
@@ -62,14 +63,7 @@
 
 ## What is broken / unverified
 
-### BUG: Undo stack clears after ~5 steps
-The canvas QUndoStack stops at around 5 undos despite `setUndoLimit(100)`.
-Root cause unknown — the only `m_undoStack->clear()` call is in `loadGraph()`,
-which fires on F5 re-render. Debug logging added (`pushUndoCommand()` wrapper +
-`indexChanged` signal + file log to `C:/Temp/gvedit_undo_log.txt`); root cause
-not yet confirmed. Suspected: accidental F5 keypress (canvas subwindow has focus,
-F5 shortcut scope is Qt::WindowShortcut → fires on main window), OR MoveNodeCommand
-skip-first-redo interaction consuming stack entries unexpectedly.
+*(No confirmed bugs — items below are unverified features)*
 
 ---
 
@@ -82,23 +76,15 @@ visual correctness of nested `{A | {B | C} | D}` patterns has not been verified.
 ### B. Canvas new-node / new-edge UI (visual verification pending)
 Right-click empty canvas → "Create Node Here" implemented. Not yet visually tested.
 
-### C. Canvas undo/redo bug fix
-See open bug above.
-
 ---
 
 ## Next session tasks (priority order)
 
-1. **Fix undo stack clearing bug** — read `C:/Temp/gvedit_undo_log.txt` from the
-   debug logging session to identify root cause. Most likely: F5 shortcut scope
-   (Qt::WindowShortcut fires even when canvas is focused). Potential fix: change
-   `layoutAct->setShortcut()` scope, or guard `loadGraph()` clear with a session flag.
-2. **Visual test: item 5** — File > New → verify empty canvas opens, right-click
-   creates node, Ctrl+Z removes it.
-3. **Visual test: item 6** — record/Mrecord nested `{A | {B | C} | D}` renders
-   with correct vertical sub-cells.
-4. **Visual test: item 7** — double-click edge label, edit text, verify DOT
-   label= updates and Ctrl+Z restores old label.
+1. **Visual test: undo/redo** — drag nodes, press F5, confirm Ctrl+Z still undos
+   the moves (stack survives re-render). Drag 10+ nodes to confirm no limit at 5.
+2. **Visual test: File > New** — empty canvas opens, right-click creates node, Ctrl+Z removes it.
+3. **Visual test: record/Mrecord** — nested `{A | {B | C} | D}` renders with correct vertical sub-cells.
+4. **Visual test: edge label** — double-click edge label, edit text, DOT label= updates, Ctrl+Z restores.
 5. **Visual test: Ctrl+W / Ctrl+Shift+W / Ctrl+Q** — verify close shortcuts work.
 
 ---
@@ -124,7 +110,9 @@ CFrmSettings::drawGraph()
 - `width`/`height` never written back — layout engine owns node dimensions.
 - `m_userMovedNode` session flag — only true after actual user drag; resets on
   new canvas (new file). Controls engine-switch prompt and warning dialog.
-- `m_undoStack->clear()` called ONLY in `loadGraph()` (triggered by F5 / Settings OK).
+- `m_undoStack->clear()` called ONLY on the first `loadGraph()` for a new canvas
+  (`MdiChild::loadInteractive` passes `clearUndoHistory=true` only when `canvasFrm==nullptr`).
+  Subsequent F5 re-renders pass `clearUndoHistory=false` — history survives.
   `writeBack()` → `MdiChild::onDotUpdated()` → `setPlainText()` does NOT clear the
   canvas undo stack (only clears QTextEdit's internal undo).
 
@@ -144,4 +132,5 @@ CFrmSettings::drawGraph()
 | `cmd/gvedit/mdichild.h` | onDotUpdated slot declaration |
 
 ## Git
-Last commit: `cc13417e9` — "gvedit: set undo stack limit to 100 steps"
+Last commit: `5fc7d780d` — "gvedit: add undo debug logging, Ctrl+W/Ctrl+Shift+W shortcuts, update docs"
+(pending commit: fix undo stack clearing on F5 re-render)

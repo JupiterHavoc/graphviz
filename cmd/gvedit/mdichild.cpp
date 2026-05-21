@@ -185,7 +185,8 @@ void MdiChild::onDotUpdated(const QString &dot) {
 }
 
 void MdiChild::loadInteractive(Agraph_t *g) {
-  if (canvasFrm == nullptr) {
+  bool isNewCanvas = (canvasFrm == nullptr);
+  if (isNewCanvas) {
     canvasFrm = std::make_unique<GraphCanvas>();
     canvasFrm->graphWindow = this;
     QMdiSubWindow *s = parentFrm->mdiArea->addSubWindow(canvasFrm.get());
@@ -198,7 +199,7 @@ void MdiChild::loadInteractive(Agraph_t *g) {
     connect(canvasFrm.get(), &GraphCanvas::requestManualLayout,
             this, &MdiChild::onRequestManualLayout);
   }
-  canvasFrm->loadGraph(g);
+  canvasFrm->loadGraph(g, isNewCanvas);
   canvasFrm->show();
 }
 
