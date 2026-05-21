@@ -1,6 +1,6 @@
 # gvedit Development Status
 
-## Last updated: 2026-05-21 (session 3)
+## Last updated: 2026-05-21 (session 4)
 
 ---
 
@@ -17,8 +17,8 @@
   nodes; color, style, arrowhead, weight for edges.
 - **record/Mrecord canvas rendering** — pipe-separated fields drawn with divider
   lines; port syntax stripped; nested braces unwrapped; rounded corners for Mrecord.
-  Recursive sub-cell layout (vertical flip on `{}` nesting) implemented; not yet
-  visually tested.
+  Recursive sub-cell layout (vertical flip on `{}` nesting) implemented and confirmed
+  working: nested `{A | {B | C} | D}` renders with correct vertical sub-cells.
 - **Canvas → editor write-back** — moving a node updates the DOT text in the
   editor immediately (150 ms debounce). pos values outside ±10000 pts are rejected.
   Width/height are never written back (layout engine owns those values).
@@ -48,7 +48,8 @@
 - **Close / Close All in File menu** — close active or all MDI subwindows with
   save prompts.
 - **Keyboard shortcuts** — Ctrl+W (Close), Ctrl+Shift+W (Close All), Ctrl+Q (Quit)
-  wired and confirmed. Exit (Ctrl+Q / File > Exit) prompts confirmation dialog before closing.
+  wired and confirmed. Exit (Ctrl+Q / File > Exit) prompts confirmation dialog before
+  closing. Ctrl+W and Ctrl+Shift+W visually tested and confirmed working.
 - **Canvas undo/redo** — QUndoStack with 7 command types: MoveNode, NodeProperty,
   EdgeProperty, CreateNode, DeleteNode, CreateEdge, DeleteEdge. Ctrl+Z/Ctrl+Y wired.
   Edit menu in canvas subwindow shows Undo/Redo with action name. Delete key deletes
@@ -59,30 +60,22 @@
   itemsBoundingRect with 20pt padding. Confirmed working.
 - **Edge label sync** — double-clicking an EdgeLabelItem opens Properties dialog;
   label= synced back to DOT via undo command. Confirmed working.
+- **Custom color picker** — GradientBox (2D sat/val) + HueBar + hex/HSV/RGB fields,
+  all synced via single applyColor() gate with m_updating guard. Replaces
+  QColorDialog::getColor() which had an internal Qt bug where gradient palette clicks
+  updated HSV sliders but not hex/RGB fields. Confirmed working.
 
 ---
 
 ## What is broken / unverified
 
-*(No confirmed bugs — items below are unverified features)*
+*(No known bugs or unverified features.)*
 
 ---
 
 ## Deferred / not yet implemented
 
-### A. record/Mrecord vertical sub-cell layout (visual verification pending)
-Recursive rendering implemented (`parseRecordContent` / `drawRecordCells`), but
-visual correctness of nested `{A | {B | C} | D}` patterns has not been verified.
-
-### B. Canvas new-node / new-edge UI (visual verification pending)
-Right-click empty canvas → "Create Node Here" implemented. Not yet visually tested.
-
----
-
-## Next session tasks (priority order)
-
-1. **Visual test: record/Mrecord** — nested `{A | {B | C} | D}` renders with correct vertical sub-cells.
-2. **Visual test: Ctrl+W / Ctrl+Shift+W** — verify close shortcuts work.
+*(Nothing currently deferred.)*
 
 ---
 
@@ -121,7 +114,7 @@ CFrmSettings::drawGraph()
 |------|-------------------|
 | `cmd/gvedit/csettings.cpp` | nop2 for manual, DPI=96, re-entrancy guard, session-aware layout warning, engine switching fix |
 | `cmd/gvedit/csettings.h` | m_rendering member |
-| `cmd/gvedit/graphcanvas.cpp` | arrowheads, record/Mrecord rendering, bb/pos sanity checks, write-back fixes, m_userMovedNode, undo/redo (7 command classes), record vertical layout, edge label sync, debug logging (pushUndoCommand wrapper) |
+| `cmd/gvedit/graphcanvas.cpp` | arrowheads, record/Mrecord rendering, bb/pos sanity checks, write-back fixes, m_userMovedNode, undo/redo (7 command classes), record vertical layout, edge label sync, custom color picker (GradientBox/HueBar/ColorPickerDialog) |
 | `cmd/gvedit/graphcanvas.h` | m_userHasMoved, m_userMovedNode, m_loading, NodeSnapshot, EdgeSnapshot, QUndoStack, 7 undo command friend declarations |
 | `cmd/gvedit/imageviewer.cpp` | SVG caching, fitToViewport |
 | `cmd/gvedit/mainwindow.cpp` | remembered dir, fixed Open filter, Close/CloseAll in File menu, Ctrl+W/Ctrl+Shift+W shortcuts, File > New auto-render |
@@ -129,5 +122,4 @@ CFrmSettings::drawGraph()
 | `cmd/gvedit/mdichild.h` | onDotUpdated slot declaration |
 
 ## Git
-Last commit: `5fc7d780d` — "gvedit: add undo debug logging, Ctrl+W/Ctrl+Shift+W shortcuts, update docs"
-Pending commit: update STATUS.md (undo confirmed working)
+Last commit: `(pending)` — "docs: confirm record/Mrecord sub-cells and Ctrl+W visual tests"
