@@ -1053,7 +1053,9 @@ void GraphCanvas::showEvent(QShowEvent *event) {
         m_firstShow = false;
         QTimer::singleShot(0, this, [this]() {
             m_view->resetTransform();
-            m_view->fitInView(m_scene->sceneRect(), Qt::KeepAspectRatio);
+            const QRectF r = m_scene->itemsBoundingRect().adjusted(-20, -20, 20, 20);
+            if (!r.isEmpty())
+                m_view->fitInView(r, Qt::KeepAspectRatio);
         });
     }
 }
@@ -1256,7 +1258,9 @@ void GraphCanvas::loadGraph(Agraph_t *g, bool clearUndoHistory) {
     // fitInView always starts from a clean transform.
     QTimer::singleShot(0, this, [this]() {
         m_view->resetTransform();
-        m_view->fitInView(m_scene->sceneRect(), Qt::KeepAspectRatio);
+        const QRectF r = m_scene->itemsBoundingRect().adjusted(-20, -20, 20, 20);
+        if (!r.isEmpty())
+            m_view->fitInView(r, Qt::KeepAspectRatio);
         m_firstShow = false;
     });
 }
@@ -1300,6 +1304,7 @@ void GraphCanvas::_removeNodeItem(const QString &name) {
     m_nodeItems.remove(name);
     m_scene->removeItem(node);
     delete node;
+    m_scene->update();
 }
 
 EdgeItem *GraphCanvas::_addEdgeFromSnapshot(const EdgeSnapshot &s) {
@@ -1344,6 +1349,7 @@ void GraphCanvas::_removeEdgeItem(EdgeItem *edge) {
     m_edgeItems.removeAll(edge);
     m_scene->removeItem(edge);
     delete edge;
+    m_scene->update();
 }
 
 EdgeItem *GraphCanvas::edgeItemBetween(const QString &tailName, const QString &headName) const {
@@ -1583,7 +1589,7 @@ void GraphCanvas::createNodeAt(const QPointF &scenePos) {
     QString name;
     do { name = QStringLiteral("node%1").arg(++m_nodeCounter); }
     while (m_nodeItems.contains(name));
-    constexpr qreal w = 72.0, h = 36.0;
+    constexpr qreal w = 72.0, h = 48.0;  // 0.75 in × 96 DPI, 0.5 in × 96 DPI
     NodeSnapshot s;
     s.name  = name;    s.label = name;
     s.shape = QStringLiteral("ellipse");

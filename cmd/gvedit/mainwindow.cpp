@@ -167,6 +167,11 @@ CMainWindow::CMainWindow(const QStringList &files) {
 }
 
 void CMainWindow::closeEvent(QCloseEvent *event) {
+  const auto btn = QMessageBox::question(
+      this, tr("Exit GVEdit"),
+      tr("Are you sure you want to exit? Any unsaved changes will be lost."),
+      QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+  if (btn != QMessageBox::Yes) { event->ignore(); return; }
   mdiArea->closeAllSubWindows();
   if (mdiArea->currentSubWindow()) {
     event->ignore();
@@ -417,9 +422,9 @@ void CMainWindow::actions() {
   connect(saveAsAct, &QAction::triggered, this, &CMainWindow::slotSaveAs);
 
   exitAct = new QAction(tr("E&xit"), this);
-  exitAct->setShortcuts(QKeySequence::Quit);
+  exitAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
   exitAct->setStatusTip(tr("Exit the application"));
-  connect(exitAct, &QAction::triggered, qApp, &QApplication::closeAllWindows);
+  connect(exitAct, &QAction::triggered, this, &CMainWindow::close);
 
   cutAct =
       new QAction(QIcon(QStringLiteral(":/images/cut.png")), tr("Cu&t"), this);
