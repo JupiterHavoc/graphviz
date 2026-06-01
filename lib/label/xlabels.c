@@ -527,6 +527,7 @@ static void xlhdxunload(XLabels_t *xlp) {
     }
   }
   assert(size == freed);
+  (void)freed;
   (void)size;
 }
 

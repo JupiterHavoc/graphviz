@@ -792,6 +792,7 @@ void updateSmGraph(Agraph_t * g,topview* t)
     cacheSelectedNodes(g,t);
     cacheEdgeLabels(g,t);
     cacheNodeLabels(g,t);
+    (void)totalELength;
 }
 void initSmGraph(Agraph_t * g,topview* rv)
 {
