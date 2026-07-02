@@ -25,6 +25,7 @@ typedef struct sedge sedge;
 
 struct snode {
   int n_val, n_idx;
+  unsigned n_seen; ///< generation in which n_val was last set; see @ref shortPath
   snode* n_dad;
   sedge* n_edge;
   short   n_adj;
@@ -53,6 +54,10 @@ typedef struct {
   int save_nnodes, save_nedges;
   snode* nodes;
   sedge* edges;
+  unsigned gen;     ///< current @ref shortPath generation, for lazy n_val init
+  bool tracking;    ///< once true, record routing-time touched nodes for @ref reset
+  snode **touched;  ///< nodes whose n_adj changed since the last @ref reset
+  size_t n_touched, touched_cap;
 } sgraph;
 
 /// state for a priority queue

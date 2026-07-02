@@ -310,6 +310,15 @@ bool CFrmSettings::createLayout() {
   return true;
 }
 
+static QString buildTempFile() {
+  QTemporaryFile tempFile;
+  tempFile.setAutoRemove(false);
+  if (!tempFile.open())
+    return QString();
+  QString a = tempFile.fileName();
+  return a;
+}
+
 void CFrmSettings::doPreview(const QString &fileName) {
   if (getActiveWindow()->previewFrm != nullptr) {
     getActiveWindow()->parentFrm->mdiArea->removeSubWindow(

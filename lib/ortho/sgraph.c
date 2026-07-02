@@ -23,18 +23,38 @@ gsave (sgraph* G)
     G->save_nedges = G->nedges;
     for (i = 0; i < G->nnodes; i++)
 	G->nodes[i].save_n_adj =  G->nodes[i].n_adj;
+    // from now on, routing temporarily adds edges; record the touched nodes so
+    // reset() can restore them in O(touched) rather than O(nnodes) per edge.
+    G->tracking = true;
+    G->n_touched = 0;
 }
 
-void 
+/// record a node whose adjacency was modified during routing, for reset()
+static void track(sgraph *G, snode *n) {
+    if (G->n_touched == G->touched_cap) {
+	size_t cap = G->touched_cap ? 2 * G->touched_cap : 64;
+	G->touched = gv_recalloc(G->touched, G->touched_cap, cap, sizeof(snode *));
+	G->touched_cap = cap;
+    }
+    G->touched[G->n_touched++] = n;
+}
+
+void
 reset(sgraph* G)
 {
-    int i;
+    // Undo the temporary edges added for the last route. Only the nodes recorded
+    // in the touched list had their adjacency changed, so restore just those
+    // instead of sweeping all nnodes (which is O(nnodes) per edge, i.e. O(E*V)).
     G->nnodes = G->save_nnodes;
     G->nedges = G->save_nedges;
-    for (i = 0; i < G->nnodes; i++)
-	G->nodes[i].n_adj = G->nodes[i].save_n_adj;
-    for (; i < G->nnodes+2; i++)
-	G->nodes[i].n_adj = 0;
+    for (size_t k = 0; k < G->n_touched; k++) {
+	snode *n = G->touched[k];
+	if (n->index < G->save_nnodes)
+	    n->n_adj = n->save_n_adj;
+    }
+    G->nodes[G->save_nnodes].n_adj = 0;     // dummy node sn
+    G->nodes[G->save_nnodes + 1].n_adj = 0; // dummy node dn
+    G->n_touched = 0;
 }
 
 void initSEdges(sgraph *g, size_t maxdeg) {
@@ -90,16 +110,21 @@ createSEdge (sgraph* g, snode* v1, snode* v2, double wt)
 
     addEdgeToNode (v1, idx);
     addEdgeToNode (v2, idx);
+    if (g->tracking) {
+	track(g, v1);
+	track(g, v2);
+    }
 
     return e;
 }
- 
+
 void
 freeSGraph (sgraph* g)
 {
     free (g->nodes[0].adj_edge_list);
     free (g->nodes);
     free (g->edges);
+    free (g->touched);
     free (g);
 }
 
@@ -140,18 +165,26 @@ int shortPath(pq_t *pq, sgraph *g, snode *from, snode *to) {
     sedge* e;
     snode* adjn;
     int d;
-    int   x, y;
+    int   y;
 
-    for (x = 0; x<g->nnodes; x++) {
-	snode* temp = &g->nodes[x];
-	N_VAL(temp) = UNSEEN;
+    /* Lazy initialization: rather than resetting N_VAL for every node on every
+     * call (O(nnodes) per route, i.e. O(E*V) overall), bump a generation counter
+     * and treat any node whose n_seen is not the current generation as UNSEEN.
+     */
+    if (++g->gen == 0) { // generation wrapped around; clear the stamps once
+	for (int x = 0; x < g->nnodes; x++)
+	    g->nodes[x].n_seen = 0;
+	g->gen = 1;
     }
-    
+    const unsigned gen = g->gen;
+#define SVAL(np) ((np)->n_seen == gen ? (np)->n_val : UNSEEN)
+
     PQinit(pq);
+    from->n_seen = gen;
+    from->n_val = 0;
     if (PQ_insert(pq, from)) return 1;
     N_DAD(from) = NULL;
-    N_VAL(from) = 0;
-    
+
     while ((n = PQremove(pq))) {
 #ifdef DEBUG
 	fprintf (stderr, "process %d\n", n->index);
@@ -161,19 +194,21 @@ int shortPath(pq_t *pq, sgraph *g, snode *from, snode *to) {
 	for (y=0; y<n->n_adj; y++) {
 	    e = &g->edges[n->adj_edge_list[y]];
 	    adjn = adjacentNode(g, e, n);
-	    if (N_VAL(adjn) < 0) {
+	    const int aval = SVAL(adjn);
+	    if (aval < 0) {
 		d = -(N_VAL(n) + E_WT(e));
-		if (N_VAL(adjn) == UNSEEN) {
+		if (aval == UNSEEN) {
 #ifdef DEBUG
 		    fprintf (stderr, "new %d (%d)\n", adjn->index, -d);
 #endif
+		    adjn->n_seen = gen;
 		    N_VAL(adjn) = d;
 		    if (PQ_insert(pq, adjn)) return 1;
 		    N_DAD(adjn) = n;
 		    N_EDGE(adjn) = e;
             	}
 		else {
-		    if (N_VAL(adjn) < d) {
+		    if (aval < d) {
 #ifdef DEBUG
 			fprintf (stderr, "adjust %d (%d)\n", adjn->index, -d);
 #endif
@@ -186,6 +221,7 @@ int shortPath(pq_t *pq, sgraph *g, snode *from, snode *to) {
 	}
     }
 
+#undef SVAL
     return 0;
 }
 

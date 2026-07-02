@@ -33,6 +33,7 @@
 #include <common/geomprocs.h>
 #include <common/globals.h>
 #include <common/render.h>
+#include <common/utils.h>
 #include <common/pointset.h>
 #include <util/alloc.h>
 #include <util/exit.h>
@@ -1066,8 +1067,66 @@ static double htrack(segment *seg, maze *m) {
   return round(lo + f * (hi - lo));
 }
 
-static void attachOrthoEdges(maze *mp, size_t n_edges, route* route_list,
-                             splineInfo *sinfo, epair_t es[]) {
+/* orthoLabelPos:
+ * Move the label of an edge so that it abuts the routed orthogonal spline.
+ * dot positions edge labels assuming its own (non-orthogonal) routing; the
+ * orthogonal route generally runs elsewhere, so without this adjustment the
+ * label can end up floating well away from its edge. We find the route segment
+ * closest to the label and snap the label flush against it, keeping it on the
+ * side dot originally chose so the result resembles ordinary edge labelling.
+ *
+ * pts/npts is the orthogonal polyline of the edge; consecutive points may be
+ * duplicated because the array doubles as bezier control points.
+ */
+static void orthoLabelPos(graph_t *g, textlabel_t *lbl, pointf *pts,
+                          size_t npts) {
+    const double gap = 2; // breathing space between the line and the label box
+    bool flip = GD_flip(g);
+    double w2 = (flip ? lbl->dimen.y : lbl->dimen.x) / 2.0;
+    double h2 = (flip ? lbl->dimen.x : lbl->dimen.y) / 2.0;
+    pointf c = lbl->pos;
+    double bestd = DBL_MAX;
+    bool bestVert = true;
+    double fix = c.x, lo = 0, hi = 0;
+
+    for (size_t i = 0; i + 1 < npts; i++) {
+	pointf p = pts[i], q = pts[i + 1];
+	if (p.x == q.x && p.y == q.y)
+	    continue; // duplicated bezier control point
+	if (fabs(p.x - q.x) <= fabs(p.y - q.y)) { // (near-)vertical segment
+	    double slo = fmin(p.y, q.y), shi = fmax(p.y, q.y);
+	    double y = fmax(slo, fmin(shi, c.y)); // closest point on segment
+	    double d = hypot(p.x - c.x, y - c.y);
+	    if (d < bestd) {
+		bestd = d; bestVert = true; fix = p.x; lo = slo; hi = shi;
+	    }
+	} else { // horizontal segment
+	    double slo = fmin(p.x, q.x), shi = fmax(p.x, q.x);
+	    double x = fmax(slo, fmin(shi, c.x));
+	    double d = hypot(x - c.x, p.y - c.y);
+	    if (d < bestd) {
+		bestd = d; bestVert = false; fix = p.y; lo = slo; hi = shi;
+	    }
+	}
+    }
+    if (bestd == DBL_MAX)
+	return; // degenerate route, leave the label where dot put it
+
+    if (bestVert) {
+	lbl->pos.x = c.x < fix ? fix - w2 - gap : fix + w2 + gap;
+	lbl->pos.y = hi - lo >= 2 * h2 ? fmax(lo + h2, fmin(hi - h2, c.y))
+	                               : (lo + hi) / 2;
+    } else {
+	lbl->pos.y = c.y < fix ? fix - h2 - gap : fix + h2 + gap;
+	lbl->pos.x = hi - lo >= 2 * w2 ? fmax(lo + w2, fmin(hi - w2, c.x))
+	                               : (lo + hi) / 2;
+    }
+    updateBB(g, lbl);
+}
+
+static void attachOrthoEdges(graph_t *g, maze *mp, size_t n_edges,
+                             route* route_list, splineInfo *sinfo, epair_t es[],
+                             bool doLbls) {
     LIST(pointf) ispline = {0};
 
     for (size_t irte = 0; irte < n_edges; irte++) {
@@ -1116,6 +1175,17 @@ static void attachOrthoEdges(maze *mp, size_t n_edges, route* route_list,
 	    fprintf(stderr, "ortho %s %s\n", agnameof(agtail(e)),agnameof(aghead(e)));
 	clip_and_install(e, aghead(e), LIST_FRONT(&ispline), LIST_SIZE(&ispline),
 	                 sinfo);
+	if (doLbls) {
+	    textlabel_t *const lbl = ED_label(e);
+	    if (lbl != NULL) {
+		if (lbl->set) {
+		    orthoLabelPos(g, lbl, LIST_FRONT(&ispline),
+		                  LIST_SIZE(&ispline));
+		} else {
+		    addEdgeLabels(e);
+		}
+	    }
+	}
 	LIST_CLEAR(&ispline);
     }
     LIST_FREE(&ispline);
@@ -1193,10 +1263,6 @@ void orthoEdges(Agraph_t *g, bool useLbls) {
 	}
     }
 #endif
-    if (useLbls) {
-	agwarningf("Orthogonal edges do not currently handle edge labels. Try using xlabels.\n");
-	useLbls = false;
-    }
     maze *const mp = mkMaze(g);
     sgraph *const sg = mp->sg;
 #ifdef DEBUG
@@ -1252,7 +1318,7 @@ void orthoEdges(Agraph_t *g, bool useLbls) {
 	    PQfree(pq);
 	    goto orthofinish;
 	}
-	    
+
        	route_list[i] = convertSPtoRoute(sg, sn, dn);
        	reset (sg);
     }
@@ -1267,7 +1333,7 @@ void orthoEdges(Agraph_t *g, bool useLbls) {
     if (odb_flags & ODB_ROUTE) emitGraph (stderr, mp, n_edges, route_list, es);
 #endif
     splineInfo sinfo = {swap_ends_p, spline_merge, true, true};
-    attachOrthoEdges(mp, n_edges, route_list, &sinfo, es);
+    attachOrthoEdges(g, mp, n_edges, route_list, &sinfo, es, useLbls);
 
 orthofinish:
     if (Concentrate)

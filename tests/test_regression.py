@@ -201,6 +201,92 @@ def test_144(testcase: str):
     assert angular_head_point[0] > angular_tail_point[0], "A->C head/tail confusion"
 
 
+def test_ortho_edge_label():
+    """
+    splines=ortho should support edge labels, placing each label next to its
+    edge instead of leaving it floating away in space
+    """
+
+    source = (
+        "digraph {\n"
+        "  splines=ortho;\n"
+        '  a -> b [label="hello"];\n'
+        '  b -> c [label="world"];\n'
+        "  a -> c;\n"
+        "}\n"
+    )
+
+    # run Graphviz, capturing both stdout and stderr
+    proc = subprocess.run(
+        ["dot", "-Tjson"],
+        input=source,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+        text=True,
+    )
+
+    # the old “not supported” warning should no longer be emitted
+    assert (
+        "do not currently handle edge labels" not in proc.stderr
+    ), "ortho edge labels are still reported as unsupported"
+
+    data = json.loads(proc.stdout)
+
+    def edge_points(edge):
+        """all points of the edge’s drawn spline"""
+        pts = []
+        for op in edge.get("_draw_", []):
+            pts += [(p[0], p[1]) for p in op.get("points", [])]
+        return pts
+
+    def label_box(edge):
+        """(xmin, ymin, xmax, ymax) of the edge label, or None"""
+        if "lp" not in edge:
+            return None
+        center_x, center_y = (float(v) for v in edge["lp"].split(","))
+        width = None
+        size = 14.0
+        for op in edge.get("_ldraw_", []):
+            if op.get("op") == "T":
+                width = op["width"]
+            if op.get("op") == "F":
+                size = op["size"]
+        if width is None:
+            return None
+        return (
+            center_x - width / 2,
+            center_y - size / 2,
+            center_x + width / 2,
+            center_y + size / 2,
+        )
+
+    def dist_point_box(point, box):
+        dx = max(box[0] - point[0], 0, point[0] - box[2])
+        dy = max(box[1] - point[1], 0, point[1] - box[3])
+        return math.hypot(dx, dy)
+
+    labelled = 0
+    for edge in data["edges"]:
+        box = label_box(edge)
+        if box is None:
+            continue
+        labelled += 1
+        points = edge_points(edge)
+        assert len(points) >= 2, "edge has no spline"
+        # minimum distance from the label box to the (sampled) edge spline
+        best = math.inf
+        for i in range(len(points) - 1):
+            (x0, y0), (x1, y1) = points[i], points[i + 1]
+            for step in range(0, 41):
+                f = step / 40
+                sample = (x0 + (x1 - x0) * f, y0 + (y1 - y0) * f)
+                best = min(best, dist_point_box(sample, box))
+        assert best < 10, f"edge label is floating {best:.1f} away from its edge"
+
+    assert labelled == 2, "did not find the expected edge labels"
+
+
 def test_146():
     """
     dot should respect an alpha channel value of 0 when writing SVG
