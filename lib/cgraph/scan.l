@@ -36,6 +36,7 @@
 %option noinput
 
 %{
+#include "config.h"
 #include <assert.h>
 #include <grammar.h>
 #include <cgraph/cghdr.h>

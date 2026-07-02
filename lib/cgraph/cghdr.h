@@ -15,8 +15,6 @@
 
 #pragma once
 
-#include "config.h"
-
 #ifdef GVDLL
 #ifdef EXPORT_CGHDR
 #define CGHDR_API __declspec(dllexport)

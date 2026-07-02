@@ -18,8 +18,6 @@
 extern "C" {
 #endif
 
-#include "config.h"
-
     typedef struct {
 	int nedges;		/* no. of neighbors, including self */
 	int *edges;		/* edges[0..(nedges-1)] are neighbors; edges[0] is self */

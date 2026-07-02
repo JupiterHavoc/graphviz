@@ -14,8 +14,6 @@
 
 #pragma once
 
-#include "config.h"
-
 #include <sys/types.h>
 #include <stdbool.h>
 #include <stdint.h>

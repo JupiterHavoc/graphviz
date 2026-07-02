@@ -24,6 +24,7 @@
 
 
 %code requires {
+#include "config.h"
 #include <common/htmllex.h>
 #include <common/htmltable.h>
 #include <common/textspan.h>

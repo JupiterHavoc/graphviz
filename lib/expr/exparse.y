@@ -25,6 +25,7 @@
  * expression library grammar and compiler
  */
 
+#include "config.h"
 #include <assert.h>
 #include <expr/exop.h>
 #include <stdalign.h>
