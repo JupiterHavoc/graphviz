@@ -5,6 +5,7 @@ add_library(util STATIC
   gv_fopen.c
   list.c
   random.c
+  stack.c
   xml.c
 )
 
