@@ -124,7 +124,7 @@ int Pshortestpath(Ppoly_t * polyp, Ppoint_t eps[2], Ppolyline_t * output)
     const Ppoint_t p1 = polyp->ps[minpi == 0 ? polyp->pn - 1 : minpi - 1];
     const Ppoint_t p3 = polyp->ps[(minpi + 1) % polyp->pn];
     if ((p1.x == p2.x && p2.x == p3.x && p3.y > p2.y) ||
-	ccw(p1, p2, p3) != ISCCW) {
+	!is_ccw(p1, p2, p3)) {
 	for (pi = polyp->pn - 1; pi != SIZE_MAX; pi--) {
 	    if (pi < polyp->pn - 1
 		&& polyp->ps[pi].x == polyp->ps[pi + 1].x
@@ -241,15 +241,15 @@ int Pshortestpath(Ppoly_t * polyp, Ppoint_t eps[2], Ppolyline_t * output)
 	    if (trip->e[ei].right_index != SIZE_MAX && LIST_GET(&tris, trip->e[ei].right_index).mark == 1)
 		break;
 	if (ei == 3) {		/* in last triangle */
-	    if (ccw(eps[1], *dq.pnlps[dq.fpnlpi]->pp,
-		    *dq.pnlps[dq.lpnlpi]->pp) == ISCCW)
+	    if (is_ccw(eps[1], *dq.pnlps[dq.fpnlpi]->pp,
+		       *dq.pnlps[dq.lpnlpi]->pp))
 		lpnlp = dq.pnlps[dq.lpnlpi], rpnlp = &epnls[1];
 	    else
 		lpnlp = &epnls[1], rpnlp = dq.pnlps[dq.lpnlpi];
 	} else {
 	    pnlp = trip->e[(ei + 1) % 3].pnl1p;
-	    if (ccw(*trip->e[ei].pnl0p->pp, *pnlp->pp,
-		    *trip->e[ei].pnl1p->pp) == ISCCW)
+	    if (is_ccw(*trip->e[ei].pnl0p->pp, *pnlp->pp,
+		       *trip->e[ei].pnl1p->pp))
 		lpnlp = trip->e[ei].pnl1p, rpnlp = trip->e[ei].pnl0p;
 	    else
 		lpnlp = trip->e[ei].pnl0p, rpnlp = trip->e[ei].pnl1p;
@@ -415,10 +415,10 @@ static void splitdq(deque_t *dq, int side, size_t index) {
 
 static size_t finddqsplit(const deque_t *dq, pointnlink_t *pnlp) {
     for (size_t index = dq->fpnlpi; index < dq->apex; index++)
-	if (ccw(*dq->pnlps[index + 1]->pp, *dq->pnlps[index]->pp, *pnlp->pp) == ISCCW)
+	if (is_ccw(*dq->pnlps[index + 1]->pp, *dq->pnlps[index]->pp, *pnlp->pp))
 	    return index;
     for (size_t index = dq->lpnlpi; index > dq->apex; index--)
-	if (ccw(*dq->pnlps[index - 1]->pp, *dq->pnlps[index]->pp, *pnlp->pp) == ISCW)
+	if (is_cw(*dq->pnlps[index - 1]->pp, *dq->pnlps[index]->pp, *pnlp->pp))
 	    return index;
     return dq->apex;
 }
@@ -427,8 +427,8 @@ static int pointintri(size_t trii, Ppoint_t *pp) {
     int ei, sum;
 
     for (ei = 0, sum = 0; ei < 3; ei++)
-	if (ccw(*LIST_GET(&tris, trii).e[ei].pnl0p->pp,
-	        *LIST_GET(&tris, trii).e[ei].pnl1p->pp, *pp) != ISCW)
+	if (!is_cw(*LIST_GET(&tris, trii).e[ei].pnl0p->pp,
+	           *LIST_GET(&tris, trii).e[ei].pnl1p->pp, *pp))
 	    sum++;
     return sum == 3 || sum == 0;
 }

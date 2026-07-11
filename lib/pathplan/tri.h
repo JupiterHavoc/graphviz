@@ -46,6 +46,12 @@ enum {
 /// are the given points counter-clockwise, clockwise, or co-linear?
 int ccw(Ppoint_t p1, Ppoint_t p2, Ppoint_t p3);
 
+/// Simplified test for is counter-clockwise
+bool is_ccw(Ppoint_t p1, Ppoint_t p2, Ppoint_t p3);
+
+/// Simplified test for is clockwise
+bool is_cw(Ppoint_t p1, Ppoint_t p2, Ppoint_t p3);
+
 typedef Ppoint_t (*indexer_t)(void *base, size_t index);
 
 /// is (i, i + 2) a diagonal?

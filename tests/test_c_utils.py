@@ -36,6 +36,30 @@ def test_utility(utility: str, tmp_path: Path):
     _, _ = run_c(src, tmp_path, cflags=cflags)
 
 
+@pytest.mark.skipif(platform.system() == "Windows", reason="Doesn't build on Windows")
+@pytest.mark.parametrize("dir,component", (("pathplan", "triang"),))
+def test_common(dir: str, component: str, tmp_path: Path):
+    """run the given common libs’s unit tests"""
+
+    # locate the unit tests
+    src = Path(__file__).parent.resolve() / f"../lib/{dir}/test_{component}.c"
+    print(f"\n+ src is {src}", flush=True)
+    assert src.exists()
+
+    # locate lib directory that needs to be in the include path
+    lib1 = Path(__file__).parent.resolve() / "../lib"
+    lib2 = Path(__file__).parent.resolve() / f"../lib/{dir}"
+
+    # extra C flags this compilation needs
+    cflags = ["-I", lib1, "-I", lib2, "-lm"]
+    if platform.system() != "Windows":
+        cflags += ["-std=gnu17"]
+
+    stdout, stderr = run_c(src, tmp_path, cflags=cflags)
+    sys.stdout.write(stdout)
+    sys.stderr.write(stderr)
+
+
 @pytest.mark.parametrize("builtins", (False, True))
 def test_overflow_h(builtins: bool, tmp_path: Path):
     """test ../lib/util/overflow.h"""
