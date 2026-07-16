@@ -120,7 +120,7 @@ def run(args: list[Union[str, Path]], root: Union[str, Path]):
 
     arg0 = shutil.which(args[0], path=exe)
     assert arg0 is not None, "{args[0]} not found in installation {root}"
-    argv = [arg0] + args[1:] + ["-o", os.devnull]
+    argv = [arg0] + args[1:]
 
     print(f"+ env {prefix} {shlex.join(str(x) for x in argv)}", flush=True)
     proc = subprocess.run(argv, check=False)
@@ -144,6 +144,11 @@ def main(args: list[str]) -> int:
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
     parser.add_argument(
+        "--keep",
+        action="store_true",
+        help="Keep output files from each test",
+    )
+    parser.add_argument(
         "candidate",
         type=argparse.FileType("rb"),
         nargs="+",
@@ -165,7 +170,13 @@ def main(args: list[str]) -> int:
         result = []
         for root in roots:
             start = time.monotonic()
-            run(cmd, root)
+            if options.keep:
+                output_dir = root / "output"
+                output_dir.mkdir(exist_ok=True)
+                output_file = output_dir / f"{'_'.join(name.split())}.out"
+            else:
+                output_file = os.devnull
+            run(cmd + ["-o", str(output_file)], root)
             stop = time.monotonic()
             result += [stop - start]
 
